@@ -8,7 +8,7 @@
 #include <BRepPrimAPI_MakeBox.hxx>
 
 TEST(DISABLED_Voxelizer, ApproxVolume) {
-	auto storage = new chunked_voxel_storage<bit_t>(0., 0., 0., 0.1, 1000, 1000, 100, 32);
+	auto storage = new chunked_voxel_storage(0., 0., 0., 0.1, 1000, 1000, 100, 32);
 
 	for (int i = 0; i < 10; ++i) {
 		for (int j = 0; j < 10; ++j) {
@@ -45,7 +45,7 @@ TEST(DISABLED_Voxelizer, ApproxVolume) {
 }
 
 TEST(DISABLED_Voxelizer, TraversalVolumeSingle) {
-	auto surface = new chunked_voxel_storage<bit_t>(0., 0., 0., 0.1, 100, 100, 100, 32);
+	auto surface = new chunked_voxel_storage(0., 0., 0., 0.1, 100, 100, 100, 32);
 	BRepPrimAPI_MakeBox mb(gp_Pnt(1., 1., 1.), 8., 8., 8.);
 	auto vox = voxelizer(mb.Solid(), surface);
 	vox.Convert();
@@ -78,7 +78,7 @@ TEST(DISABLED_Voxelizer, TraversalVolumeSingle) {
 }
 
 TEST(DISABLED_Voxelizer, TraversalVolumeDouble) {
-	auto surface = new chunked_voxel_storage<bit_t>(0., 0., 0., 0.1, 200, 100, 100, 32);
+	auto surface = new chunked_voxel_storage(0., 0., 0., 0.1, 200, 100, 100, 32);
 	
 	for (int i = 0; i < 2; ++i) {
 		BRepPrimAPI_MakeBox mb(gp_Pnt(i * 10. + 1., 1., 1.), 8., 8., 8.);
@@ -103,7 +103,7 @@ TEST(DISABLED_Voxelizer, TraversalVolumeDouble) {
 }
 
 TEST(Voxelizer, TraversalVolumeTriple) {
-	auto surface = new chunked_voxel_storage<bit_t>(0., 0., 0., 0.1, 300, 100, 100, 32);
+	auto surface = new chunked_voxel_storage(0., 0., 0., 0.1, 300, 100, 100, 32);
 
 	for (int i = 0; i < 3; ++i) {
 		BRepPrimAPI_MakeBox mb(gp_Pnt(i * 10. + 1., 1., 1.), 8., 8., 8.);
@@ -126,7 +126,7 @@ TEST(Voxelizer, TraversalVolumeTriple) {
 }
 
 TEST(Voxelizer, TraversalVolumeTripleSeparate) {
-	auto surface = new chunked_voxel_storage<bit_t>(0., 0., 0., 0.1, 300, 100, 100, 32);
+	auto surface = new chunked_voxel_storage(0., 0., 0., 0.1, 300, 100, 100, 32);
 
 	for (int i = 0; i < 3; ++i) {
 		BRepPrimAPI_MakeBox mb(gp_Pnt(i * 10. + 1., 1., 1.), 8., 8., 8.);
@@ -149,7 +149,7 @@ TEST(Voxelizer, TraversalVolumeTripleSeparate) {
 }
 
 TEST(Voxelizer, TraversalVolumeTripleInverted) {
-	auto surface = new chunked_voxel_storage<bit_t>(0., 0., 0., 0.1, 300, 100, 100, 32);
+	auto surface = new chunked_voxel_storage(0., 0., 0., 0.1, 300, 100, 100, 32);
 
 	for (int i = 0; i < 3; ++i) {
 		BRepPrimAPI_MakeBox mb(gp_Pnt(i * 10. + 1., 1., 1.), 8., 8., 8.);
@@ -170,4 +170,3 @@ TEST(Voxelizer, TraversalVolumeTripleInverted) {
 	delete surface;
 	delete volume;
 }
-

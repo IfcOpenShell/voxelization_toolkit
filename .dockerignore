@@ -1,0 +1,5 @@
+.git
+build
+IfcOpenShell
+*.log
+__pycache__

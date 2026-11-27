@@ -7,8 +7,8 @@
 template <size_t N=1U, size_t D=3U>
 class offset : public post_process {
 private:
-	regular_voxel_storage * storage_;
-	regular_voxel_storage * output_;
+	chunked_voxel_storage * storage_;
+	chunked_voxel_storage * output_;
 	std::array<vec_n<3, size_t>, 2> extents_;
 	bool same_dim_;
 
@@ -24,14 +24,14 @@ private:
 		return storage_->Get(pos);
 	}
 
-	void init_(regular_voxel_storage* storage) {
+	void init_(chunked_voxel_storage* storage) {
 		storage_ = storage;
 
 		bool enough_padding = true;
 
-		regular_voxel_storage* base = storage;
-		if (dynamic_cast<voxel_region*>(storage_)) {
-			base = dynamic_cast<voxel_region*>(storage_)->base();
+		chunked_voxel_storage* base = storage;
+		if (storage_->base()) {
+			base = storage_->base();
 		}
 
 		if (false && ((base->bounds()[0] < N).any() || ((base->extents() - base->bounds()[1]) < (N + 1U)).any())) {
@@ -46,8 +46,8 @@ private:
 			storage_->origin().tie(ox, oy, oz);
 			storage_->extents().tie(dimx, dimy, dimz);
 
-			if (dynamic_cast<voxel_region*>(storage_)) {
-				regular_voxel_storage* base = dynamic_cast<voxel_region*>(storage_)->base();
+			if (storage_->base()) {
+				chunked_voxel_storage* base = storage_->base();
 				base->origin().tie(ox, oy, oz);
 				base->extents().tie(dimx, dimy, dimz);
 			}
@@ -60,11 +60,11 @@ private:
 			dimy += 2 * N;
 			dimz += 2 * N;
 
-			if (dynamic_cast<chunked_voxel_storage<bit_t>*>(storage_)) {
-				chunk_size = dynamic_cast<chunked_voxel_storage<bit_t>*>(storage_)->chunk_size();
+			if (storage_->base()) {
+				chunk_size = storage_->chunk_size();
 			}
 
-			output_ = new chunked_voxel_storage<bit_t>(
+			output_ = new chunked_voxel_storage(
 				ox, oy, oz, d, dimx, dimy, dimz, chunk_size
 				);
 
@@ -72,7 +72,7 @@ private:
 
 			same_dim_ = true;
 
-			output_ = (regular_voxel_storage*) storage_->empty_copy();
+			output_ = storage_->empty_copy();
 
 		}
 
@@ -82,7 +82,7 @@ private:
 public:
 	static const bool UNION_INPUT = false;
 
-	regular_voxel_storage * operator()(regular_voxel_storage* storage) {
+	chunked_voxel_storage * operator()(chunked_voxel_storage* storage) {
 		init_(storage);
 
 		size_t i0, i1, j0, j1, k0, k1;

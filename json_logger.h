@@ -1,3 +1,4 @@
+#include "voxel_export.h"
 #ifndef JSON_LOGGER_H
 #define JSON_LOGGER_H
 
@@ -8,7 +9,7 @@
 
 #include <boost/variant.hpp>
 
-class json_logger {
+class VOXEL_API json_logger {
 public:
 	typedef enum { LOG_NONE, LOG_DEBUG, LOG_NOTICE, LOG_WARNING, LOG_ERROR, LOG_FATAL } severity;
 	typedef enum { FMT_TEXT, FMT_JSON } format;

@@ -1,6 +1,10 @@
 #ifndef VOXEC_H
 #define VOXEC_H
 
+#include <functional>
+#include <memory>
+#include <Eigen/Dense>
+
 #ifdef WITH_IFC
 #ifdef IFCOPENSHELL_05
 #include <ifcgeom/IfcGeomIterator.h>
@@ -8,25 +12,22 @@
 #ifdef IFCOPENSHELL_08
 #include <ifcgeom/Iterator.h>
 #include <ifcgeom/kernels/opencascade/OpenCascadeConversionResult.h>
+#include <ifcgeom/kernels/opencascade/OpenCascadeKernel.h>
 #else
 #include <ifcgeom_schema_agnostic/IfcGeomIterator.h>
 #endif
 #endif
 
 #include <ifcparse/IfcFile.h>
-#include <boost/filesystem.hpp>
-
-#include <Eigen/Dense>
+#include <filesystem>
 
 // #define OLD_GROUP_BY
 
-struct instance_filter_t {
-	virtual bool operator()(const IfcUtil::IfcBaseEntity*) const = 0;
-};
+using instance_filter_t = std::function<bool(const IfcUtil::IfcBaseEntity*)>;
 
 struct filtered_files_t {
 	std::vector<IfcParse::IfcFile*> files;
-	instance_filter_t* filter = nullptr;
+	instance_filter_t filter;
 };
 #else
 namespace IfcParse {
@@ -38,6 +39,7 @@ struct filtered_files_t {};
 
 #include "voxelfile.h"
 #include "processor.h"
+#include "hierarchical_traversal.h"
 #include "storage.h"
 #include "offset.h"
 #include "fill_gaps.h"
@@ -46,6 +48,7 @@ struct filtered_files_t {};
 
 #include <Bnd_Box.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepGProp_Face.hxx>
 #include <BRep_Builder.hxx>
 #include <BRepTools.hxx>
 #include <ProjLib.hxx>
@@ -74,9 +77,9 @@ struct filtered_files_t {};
 size_t get_padding();
 void set_padding(size_t);
 
-typedef boost::variant<boost::blank, filtered_files_t, geometry_collection_t*, abstract_voxel_storage*, function_arg_value_type> symbol_value;
+typedef boost::variant<boost::blank, filtered_files_t, geometry_collection_t*, chunked_voxel_storage*, function_arg_value_type> symbol_value;
 
-class voxel_operation;
+class voxel_operation_entry;
 
 class assertion_error : public std::runtime_error {
 	using std::runtime_error::runtime_error;
@@ -175,11 +178,11 @@ public:
 
 struct voxel_operation_map {
 public:
-	typedef std::map<std::string, std::function<voxel_operation*()> > map_t;
+	typedef std::map<std::string, std::function<voxel_operation_entry*()> > map_t;
 
 	static map_t& map();
 
-	static voxel_operation* create(const std::string& s) {
+	static voxel_operation_entry* create(const std::string& s) {
 		auto it = map().find(s);
 		if (it == map().end()) {
 			throw std::runtime_error("No operation named " + s);
@@ -199,28 +202,48 @@ public:
 	boost::optional<std::function<void(float)>> application_progress_callback;
 	bool silent = false;
 
-	virtual const std::vector<argument_spec>& arg_names() const = 0;
-	virtual symbol_value invoke(const scope_map& scope) const = 0;
-	virtual bool catch_all() const {
+	bool catch_all() const {
 		return false;
 	}
-	virtual bool only_local() const {
+	bool only_local() const {
 		return false;
 	}
-	virtual ~voxel_operation() {}
+
+};
+
+// The interpreter looks up a command name once. The callable invokes a concrete
+// command type; neither commands nor storage have virtual methods.
+class voxel_operation_entry : public voxel_operation {
+    std::vector<argument_spec> arguments_;
+    bool catch_all_, only_local_;
+    std::function<symbol_value(const scope_map&, const voxel_operation&)> invoke_;
+public:
+    template <typename Operation>
+    explicit voxel_operation_entry(Operation op)
+        : arguments_(op.arg_names()), catch_all_(op.catch_all()), only_local_(op.only_local()),
+          invoke_([](const scope_map& scope, const voxel_operation& options) {
+              Operation command;
+              command.application_progress_callback = options.application_progress_callback;
+              command.silent = options.silent;
+              return command.invoke(scope);
+          }) {}
+    const std::vector<argument_spec>& arg_names() const { return arguments_; }
+    bool catch_all() const { return catch_all_; }
+    bool only_local() const { return only_local_; }
+    symbol_value invoke(const scope_map& scope) const { return invoke_(scope, *this); }
 };
 
 void invoke_function_by_name(scope_map& context, const std::string& function_name);
 
 namespace {
-	json_logger::meta_data dump_info(abstract_voxel_storage* voxels) {
-		if (dynamic_cast<abstract_chunked_voxel_storage*>(voxels)) {
-			auto csize = dynamic_cast<abstract_chunked_voxel_storage*>(voxels)->chunk_size();
-			auto left = dynamic_cast<abstract_chunked_voxel_storage*>(voxels)->grid_offset();
-			auto nc = dynamic_cast<abstract_chunked_voxel_storage*>(voxels)->num_chunks();
+	json_logger::meta_data dump_info(chunked_voxel_storage* voxels) {
+		if (voxels) {
+			auto csize = voxels->chunk_size();
+			auto left = voxels->grid_offset();
+			auto nc = voxels->num_chunks();
 			auto right = (left + nc.as<long>()) - (decltype(left)::element_type)1;
-			auto sz = dynamic_cast<abstract_chunked_voxel_storage*>(voxels)->voxel_size();
-			auto szl = (long)dynamic_cast<abstract_chunked_voxel_storage*>(voxels)->chunk_size();
+			auto sz = voxels->voxel_size();
+			auto szl = (long)voxels->chunk_size();
 			auto left_world = ((voxels->bounds()[0].as<long>() + left * szl).as<double>() * sz);
 			auto right_world = ((voxels->bounds()[1].as<long>() + left * szl).as<double>() * sz);
 
@@ -235,7 +258,7 @@ namespace {
 
 			if (voxels->value_bits() == 32) {
 				uint32_t v, mi = std::numeric_limits<uint32_t>::max(), ma = std::numeric_limits<uint32_t>::min();
-				for (auto& ijk : *(regular_voxel_storage*)voxels) {
+				for (auto& ijk : *voxels) {
 					voxels->Get(ijk, &v);
 					if (v < mi) {
 						mi = v;
@@ -255,6 +278,7 @@ namespace {
 }
 
 #ifdef WITH_IFC
+template <typename Storage = chunked_voxel_storage>
 class op_parse_ifc_file : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -262,7 +286,7 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		using namespace boost::filesystem;
+		using namespace std::filesystem;
 
 		const std::string& pattern = scope.get_value<std::string>("input");
 		boost::regex regex = IfcGeom::wildcard_filter::wildcard_string_to_regex(pattern);
@@ -345,6 +369,7 @@ typedef IfcEntityList instance_list_t;
 #endif
 #endif
 
+template <typename Storage = chunked_voxel_storage>
 class op_create_geometry : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -390,8 +415,8 @@ public:
 
 #ifdef IFCOPENSHELL_08
 		ifcopenshell::geometry::Settings settings_surface;
-		settings_surface.get<ifcopenshell::geometry::settings::UseElementHierarchy>().value = true;
-		settings_surface.get<ifcopenshell::geometry::settings::IteratorOutput>().value = ifcopenshell::geometry::settings::NATIVE;
+		settings_surface.template get<ifcopenshell::geometry::settings::UseElementHierarchy>().value = true;
+		settings_surface.template get<ifcopenshell::geometry::settings::IteratorOutput>().value = ifcopenshell::geometry::settings::NATIVE;
 #else
 		IfcGeom::IteratorSettings settings_surface;
 		settings_surface.set(IfcGeom::IteratorSettings::DISABLE_TRIANGULATION, true);
@@ -423,7 +448,11 @@ public:
 			
 			std::vector<std::string> entities_without_quotes;
 			std::transform(entities.begin(), entities.end(), std::back_inserter(entities_without_quotes), [](const std::string& v) {
-				return v.substr(1, v.size() - 2);
+				// Interpreter tokens may retain quotes; direct typed command calls do not.
+				if (v.size() >= 2 && ((v.front() == '"' && v.back() == '"') ||
+				                      (v.front() == '\'' && v.back() == '\'')))
+					return v.substr(1, v.size() - 2);
+				return v;
 			});
 
 #ifdef IFCOPENSHELL_05
@@ -474,7 +503,7 @@ public:
 			iterator.reset(iterator_t(settings_surface, ifc_file, filters_surface));
 #else
 #ifdef IFCOPENSHELL_08
-			iterator.reset(new iterator_t("opencascade", settings_surface, ifc_file, filters_surface, threads.get_value_or(1)));
+			iterator.reset(new iterator_t(std::make_unique<IfcGeom::OpenCascadeKernel>(settings_surface), settings_surface, ifc_file, filters_surface, threads.get_value_or(1)));
 #else
 			if (threads) {
 				iterator.reset(new iterator_t(settings_surface, ifc_file, filters_surface, *threads));
@@ -505,10 +534,10 @@ public:
 				}
 
 #ifdef IFCOPENSHELL_05
-				if (roof_slabs && elem->product()->as<IfcSchema::IfcSlab>()) {
+				if (roof_slabs && elem->product()->template as<IfcSchema::IfcSlab>()) {
 					IfcSchema::IfcSlabTypeEnum::IfcSlabTypeEnum pdt = IfcSchema::IfcSlabTypeEnum::NOTDEFINED;
-					if (elem->product()->as<IfcSchema::IfcSlab>()->hasPredefinedType()) {
-						pdt = elem->product()->as<IfcSchema::IfcSlab>()->PredefinedType();
+					if (elem->product()->template as<IfcSchema::IfcSlab>()->hasPredefinedType()) {
+						pdt = elem->product()->template as<IfcSchema::IfcSlab>()->PredefinedType();
 					}
 					process = process && (pdt == IfcSchema::IfcSlabTypeEnum::IfcSlabType_ROOF) == *roof_slabs;
 				}
@@ -536,7 +565,7 @@ public:
 
 				if (ifc_files.filter) {
 					try {
-						process = process && (*ifc_files.filter)(elem_product);
+						process = process && ifc_files.filter(elem_product);
 					} catch (...) {
 #ifdef IFCOPENSHELL_05
 						throw std::runtime_error("Error evaluating filter on " + elem_product->toString());
@@ -627,7 +656,7 @@ public:
 #endif
 
 namespace {
-	abstract_voxel_storage* voxelize_2(abstract_voxel_storage* voxels, geometry_collection_t* surfaces) {
+	chunked_voxel_storage* voxelize_2(chunked_voxel_storage* voxels, geometry_collection_t* surfaces) {
 		progress_writer progress;
 		processor p(voxels, progress);
 		p.process(surfaces->begin(), surfaces->end(), SURFACE(), output(MERGED()));
@@ -635,7 +664,7 @@ namespace {
 	}
 
 	template <typename V = bit_t>
-	abstract_voxel_storage* voxelize(geometry_collection_t* surfaces, double vsize, int chunksize, const boost::optional<int>& threads, bool use_volume, bool silent = false) {
+	chunked_voxel_storage* voxelize(geometry_collection_t* surfaces, double vsize, int chunksize, const boost::optional<int>& threads, bool use_volume, bool silent = false, const voxelizer_options& options = {}) {
 		double x1, y1, z1, x2, y2, z2;
 		int nx, ny, nz;
 
@@ -645,7 +674,7 @@ namespace {
 		}
 
 		if (global_bounds.IsVoid()) {
-			return (abstract_voxel_storage*) new chunked_voxel_storage<V>(make_vec<long>(0, 0, 0), vsize, chunksize, make_vec<size_t>(1U, 1U, 1U));
+			return new chunked_voxel_storage(make_vec<long>(0, 0, 0), vsize, chunksize, make_vec<size_t>(1U, 1U, 1U), V{});
 		}
 
 		global_bounds.Get(x1, y1, z1, x2, y2, z2);
@@ -667,13 +696,26 @@ namespace {
 			method = std::make_unique<SURFACE>();
 		}
 
+        if (options.algorithm == voxelizer_algorithm::two_pass) {
+            // The executor schedules device parallelism. Keep host shape processing serial
+            // so the surface collection shares one coarse allocation phase.
+            auto storage = std::make_unique<chunked_voxel_storage>(x1, y1, z1, vsize, nx, ny, nz, chunksize, V{});
+            progress_writer progress("voxelize", silent);
+            processor p(storage.get(), progress);
+            p.voxelization_options() = options;
+            if (std::is_same<V, voxel_uint32_t>::value)
+                p.process(surfaces->begin(), surfaces->end(), VOLUME_PRODUCT_ID(), output(MERGED()));
+            else
+                p.process(surfaces->begin(), surfaces->end(), *method, output(MERGED()));
+            return storage.release();
+        }
 		if (std::is_same<V, voxel_uint32_t>::value) {
 			
 			// @todo, uint32 defaults to VOLUME_PRODUCT_ID, make this explicit
 			// @why
 			// pr.use_scanline() = false;
 
-			chunked_voxel_storage<voxel_uint32_t>* storage = new chunked_voxel_storage<voxel_uint32_t>(x1, y1, z1, vsize, nx, ny, nz, chunksize);
+			chunked_voxel_storage* storage = new chunked_voxel_storage(x1, y1, z1, vsize, nx, ny, nz, chunksize, voxel_uint32_t{});
 
 			if (threads && *threads != 1) {
 				progress_writer progress("voxelize", silent);
@@ -707,10 +749,11 @@ namespace {
 	}
 }
 
+template <typename Storage = chunked_voxel_storage>
 class op_voxelize : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
-		static std::vector<argument_spec> nm_ = { { true, "input", "surfaceset" }, {false, "VOXELSIZE", "real"}, {false, "type", "string"}, {false, "method", "string"} };
+		static std::vector<argument_spec> nm_ = { { true, "input", "surfaceset" }, {false, "VOXELSIZE", "real"}, {false, "type", "string"}, {false, "method", "string"}, {false, "algorithm", "string"}, {false, "backend", "string"}, {false, "device", "integer"} };
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
@@ -721,6 +764,11 @@ public:
 		int t = scope.get_value<int>("THREADS");
 		std::string ty = scope.get_value_or<std::string>("type", "bit");
 		std::string method = scope.get_value_or<std::string>("method", "surface");
+        const auto options = select_voxelizer(
+            scope.get_value_or<std::string>("algorithm", scope.get_value_or<std::string>("VOXELIZER", "existing")),
+            scope.get_value_or<std::string>("backend", scope.get_value_or<std::string>("VOXEL_BACKEND", "cpu")),
+            scope.get_value_or<int>("device", scope.get_value_or<int>("VOXEL_DEVICE", 0)));
+        if (options.algorithm == voxelizer_algorithm::two_pass) require_triangle_voxelizer(options.backend);
 
 		if (method != "surface" && method != "volume") {
 			throw std::runtime_error("Unsupported method " + method);
@@ -731,20 +779,21 @@ public:
 		if (surfaces->size() == 0) {
 			// Just some arbitrary empty region
 			if (ty == "bit") {
-				return (abstract_voxel_storage*) new chunked_voxel_storage<bit_t>(make_vec<long>(0, 0, 0), vsize, cs, make_vec<size_t>(1U, 1U, 1U));
+				return new Storage(make_vec<long>(0, 0, 0), vsize, cs, make_vec<size_t>(1U, 1U, 1U));
 			} else {
-				return (abstract_voxel_storage*) new chunked_voxel_storage<voxel_uint32_t>(make_vec<long>(0, 0, 0), vsize, cs, make_vec<size_t>(1U, 1U, 1U));
+				return new Storage(make_vec<long>(0, 0, 0), vsize, cs, make_vec<size_t>(1U, 1U, 1U), voxel_uint32_t{});
 			}
 		} else {
 			if (ty == "bit") {
-				return voxelize<bit_t>(surfaces, vsize, cs, t, use_volume, silent);
+				return voxelize<bit_t>(surfaces, vsize, cs, t, use_volume, silent, options);
 			} else {
-				return voxelize<voxel_uint32_t>(surfaces, vsize, cs, t, use_volume, silent);
+				return voxelize<voxel_uint32_t>(surfaces, vsize, cs, t, use_volume, silent, options);
 			}
 		}
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_print_components : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -752,8 +801,8 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input");
-		connected_components((regular_voxel_storage*) voxels, [](regular_voxel_storage* c) {
+		Storage* voxels = scope.get_value<Storage*>("input");
+		connected_components(voxels, [](Storage* c) {
 			std::cout << "Component " << c->count() << std::endl;
 		});
 		symbol_value v;
@@ -762,6 +811,7 @@ public:
 };
 
 
+template <typename Storage = chunked_voxel_storage>
 class op_count_components : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -769,9 +819,9 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input");
+		Storage* voxels = scope.get_value<Storage*>("input");
 		int cnt = 0;
-		connected_components((regular_voxel_storage*)voxels, [&cnt](regular_voxel_storage* c) {
+		connected_components(voxels, [&cnt](Storage* c) {
 			++cnt;
 		});
 		symbol_value v = cnt;
@@ -779,6 +829,7 @@ public:
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_print_values : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -786,7 +837,7 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		auto voxels = (regular_voxel_storage*) scope.get_value<abstract_voxel_storage*>("input");
+		auto voxels = scope.get_value<Storage*>("input");
 		uint32_t v;
 		std::set<uint32_t> vs;
 		for (auto& ijk : *voxels) {
@@ -806,6 +857,7 @@ public:
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_describe_components : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -817,8 +869,8 @@ public:
 		std::ofstream ofs(output_path.c_str());
 		ofs << "[";
 		bool first = true;
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input");
-		connected_components((regular_voxel_storage*)voxels, [&ofs, &first](regular_voxel_storage* c) {
+		Storage* voxels = scope.get_value<Storage*>("input");
+		connected_components(voxels, [&ofs, &first](Storage* c) {
 			if (!first) {
 				ofs << ",";
 			}
@@ -850,7 +902,7 @@ namespace {
 
 #ifdef OLD_GROUP_BY
 	template <typename Fn>
-	void group_by(regular_voxel_storage* groups, abstract_voxel_storage* voxels, Fn fn, int threads=1) {
+	void group_by(chunked_voxel_storage* groups, chunked_voxel_storage* voxels, Fn fn, int threads=1) {
 
 		uint32_t v;
 		std::set<uint32_t> vs;
@@ -861,7 +913,7 @@ namespace {
 
 		bit_t desc_bits;
 
-		mt_list<std::pair<uint32_t, abstract_voxel_storage*>> results;
+		mt_list<std::pair<uint32_t, chunked_voxel_storage*>> results;
 		boost::asio::thread_pool pool(threads); // 4 threads
 		
 		auto process = [&fn, &groups, &desc_bits, &voxels, &results, &threads](uint32_t id) {
@@ -904,22 +956,22 @@ namespace {
 	}
 #else
 	template <typename Fn>
-	void group_by(regular_voxel_storage* groups, abstract_voxel_storage* voxels, Fn fn, std::map<uint32_t, size_t>& counts, bool use_bits=true, bool conserve_memory=true, bool only_counts=false) {
+	void group_by(chunked_voxel_storage* groups, chunked_voxel_storage* voxels, Fn fn, std::map<uint32_t, size_t>& counts, bool use_bits=true, bool conserve_memory=true, bool only_counts=false) {
 
 		uint32_t v;
 		
 		// conserve_memory=false
-		std::map<uint32_t, abstract_voxel_storage*> map;
+		std::map<uint32_t, chunked_voxel_storage*> map;
 		
 		// conserve_memory=true
 		uint32_t target;
 		std::set<uint32_t> vs;
 		std::set<uint32_t>::const_iterator vs_it;
-		abstract_voxel_storage* single;
+		chunked_voxel_storage* single;
 
 		{
-			auto acvs_voxels = dynamic_cast<abstract_chunked_voxel_storage*>(voxels);
-			auto acvs_groups = dynamic_cast<abstract_chunked_voxel_storage*>(groups);
+			auto acvs_voxels = voxels;
+			auto acvs_groups = groups;
 
 			if (!acvs_voxels || !acvs_groups) {
 				throw std::runtime_error("Group operations are not supported on non-chunked storage");
@@ -931,7 +983,7 @@ namespace {
 		}
 
 		if (conserve_memory) {
-			for (auto& ijk : *(regular_voxel_storage*)voxels) {
+			for (auto& ijk : *voxels) {
 				groups->Get(ijk, &v);
 				vs.insert(v);
 			}
@@ -956,7 +1008,7 @@ namespace {
 		}
 
 		// @todo use regions for multi threading
-		for (auto& ijk : *(regular_voxel_storage*)voxels) {
+		for (auto& ijk : *voxels) {
 			groups->Get(ijk, &v);
 
 			if (conserve_memory) {
@@ -974,7 +1026,7 @@ namespace {
 				continue;
 			}
 
-			abstract_voxel_storage* r;
+			chunked_voxel_storage* r;
 
 			if (conserve_memory) {
 				r = single;
@@ -1017,6 +1069,7 @@ namespace {
 #endif
 }
 
+template <typename Storage = chunked_voxel_storage>
 class op_describe_group_by : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1028,9 +1081,9 @@ public:
 		std::ofstream ofs(output_path.c_str());
 		ofs << "[";
 		bool first = true;
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input");
+		Storage* voxels = scope.get_value<Storage*>("input");
 		
-		auto groups = (regular_voxel_storage*) scope.get_value<abstract_voxel_storage*>("groups");
+		auto groups = scope.get_value<Storage*>("groups");
 
 		if (groups->value_bits() != 32) {
 			throw std::runtime_error("Expected a uint stored dataset for groups");
@@ -1042,7 +1095,7 @@ public:
 
 		std::map<uint32_t, size_t> counts;
 
-		group_by(groups, voxels, [&ofs, &first](uint32_t id, abstract_voxel_storage* c) {
+		group_by(groups, voxels, [&ofs, &first](uint32_t id, Storage* c) {
 			if (!first) {
 				ofs << ",";
 			}
@@ -1084,6 +1137,7 @@ public:
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_keep_components : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1091,11 +1145,11 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input");
+		Storage* voxels = scope.get_value<Storage*>("input");
 		auto result = voxels->empty_copy();
 		size_t min_size = (size_t) scope.get_value<int>("min_size");
 
-		connected_components((regular_voxel_storage*)voxels, [&result, &min_size](regular_voxel_storage* c) {
+		connected_components(voxels, [&result, &min_size](Storage* c) {
 			if (c->count() >= min_size) {
 				result->boolean_union_inplace(c);
 			}
@@ -1107,7 +1161,7 @@ public:
 
 namespace {
 	template <typename Fn, typename Fn2>
-	void revoxelize_and_check_overlap(abstract_voxel_storage* voxels, const geometry_collection_t& surfaces, bool indiv_face, int factor, Fn fn, Fn2 fn2) {
+	void revoxelize_and_check_overlap(chunked_voxel_storage* voxels, const geometry_collection_t& surfaces, bool indiv_face, int factor, Fn fn, Fn2 fn2) {
 		BRep_Builder B;
 
 		TopoDS_Compound face_subset_all_elem;
@@ -1219,13 +1273,15 @@ namespace {
 			return "{\"num_geometries\":" + boost::lexical_cast<std::string>(v->size()) + "}";
 		}
 
-		std::string operator()(abstract_voxel_storage* const v) const {
+		std::string operator()(chunked_voxel_storage* const v) const {
 			return "{\"count\":" + boost::lexical_cast<std::string>(v->count()) + "}";
 		}
 	};
 }
 
+template <typename Storage = chunked_voxel_storage>
 class op_json_stats : public voxel_operation {
+public:
 	const std::vector<argument_spec>& arg_names() const {
 		static std::vector<argument_spec> nm_ = { { true, "output_path", "string" }, { false, "variables", "sequence"} };
 		return nm_;
@@ -1268,14 +1324,16 @@ class op_json_stats : public voxel_operation {
 
 #ifdef WITH_IFC
 
+template <typename Storage = chunked_voxel_storage>
 class op_export_elements : public voxel_operation {
+public:
 	const std::vector<argument_spec>& arg_names() const {
 		static std::vector<argument_spec> nm_ = { { true, "input", "ifcfile" }, { true, "input_voxels", "voxels" }, { true, "input_surfaces", "surfaceset" }, { true, "output_path", "string" }, {false, "individual_faces", "integer"}, {false, "factor", "integer"}, {false, "face_count", "integer"} };
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
 		const filtered_files_t& ifc_files = scope.get_value<filtered_files_t>("input");
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input_voxels");
+		Storage* voxels = scope.get_value<Storage*>("input_voxels");
 		geometry_collection_t* surfaces = scope.get_value<geometry_collection_t*>("input_surfaces");
 		const std::string output_path = scope.get_value<std::string>("output_path");
 		const bool individual_faces = scope.get_value_or<int>("individual_faces", 1) == 1;
@@ -1321,7 +1379,9 @@ class op_export_elements : public voxel_operation {
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_export_ifc : public voxel_operation  {
+public:
 	const std::vector<argument_spec>& arg_names() const {
 		static std::vector<argument_spec> nm_ = { { true, "input", "ifcfile" }, { true, "input_voxels", "voxels" }, { true, "input_surfaces", "surfaceset" }, { true, "output_path", "string" } };
 		return nm_;
@@ -1340,7 +1400,7 @@ class op_export_ifc : public voxel_operation  {
 			new_file.addEntity(p);
 		}
 		
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input_voxels");
+		Storage* voxels = scope.get_value<Storage*>("input_voxels");
 		geometry_collection_t* surfaces = scope.get_value<geometry_collection_t*>("input_surfaces");
 		const std::string output_path = scope.get_value<std::string>("output_path");
 
@@ -1397,6 +1457,7 @@ class op_export_ifc : public voxel_operation  {
 
 #endif
 
+template <typename Storage = chunked_voxel_storage>
 class op_dump_surfaces : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1404,7 +1465,7 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input_voxels");
+		Storage* voxels = scope.get_value<Storage*>("input_voxels");
 		geometry_collection_t* surfaces = scope.get_value<geometry_collection_t*>("input_surfaces");
 		const std::string output_path = scope.get_value<std::string>("output_path");
 
@@ -1423,6 +1484,7 @@ public:
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_fill_gaps : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1430,14 +1492,15 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input");
+		Storage* voxels = scope.get_value<Storage*>("input");
 		threaded_post_process<fill_gaps> tpp(scope.get_value<int>("THREADS"));
 		tpp.set_progress_callback(application_progress_callback);
 		tpp.silent = silent;
-		return tpp((regular_voxel_storage*) voxels);
+		return tpp(voxels);
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_offset : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1445,14 +1508,15 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input");
+		Storage* voxels = scope.get_value<Storage*>("input");
 		threaded_post_process< offset<> > tpp(scope.get_value<int>("THREADS"));
 		tpp.set_progress_callback(application_progress_callback);
 		tpp.silent = silent;
-		return tpp((regular_voxel_storage*)voxels);
+		return tpp(voxels);
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_zeros : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1460,13 +1524,13 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input");
+		Storage* voxels = scope.get_value<Storage*>("input");
 		// @todo also implement empty_copy_as() here.
 		return voxels->empty_copy();
 	}
 };
 
-template <int plane_or_halfspace=0>
+template <int plane_or_halfspace=0, typename Storage = chunked_voxel_storage>
 class op_plane : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1474,9 +1538,9 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		abstract_voxel_storage* v = scope.get_value<abstract_voxel_storage*>("input");
+		Storage* v = scope.get_value<Storage*>("input");
 		
-		auto voxels = dynamic_cast<abstract_chunked_voxel_storage*>(v);
+		auto voxels = v;
 		if (voxels == nullptr) {
 			throw std::runtime_error("expected chunked storage");
 		}
@@ -1495,19 +1559,19 @@ public:
 		);
 		
 		auto left = voxels->grid_offset();
-		auto sz = dynamic_cast<abstract_chunked_voxel_storage*>(voxels)->voxel_size();
-		auto szl = (long)dynamic_cast<abstract_chunked_voxel_storage*>(voxels)->chunk_size();
-		auto left_world = ((voxels->bounds()[0].as<long>() + left * szl).as<double>() * sz);
-		auto right_world = ((voxels->bounds()[1].as<long>() + left * szl).as<double>() * sz);
+		auto sz = voxels->voxel_size();
+		auto szl = (long)voxels->chunk_size();
+		auto left_world = ((voxels->bounds()[0].template as<long>() + left * szl).template as<double>() * sz);
+		auto right_world = ((voxels->bounds()[1].template as<long>() + left * szl).template as<double>() * sz);
 
 		BRepPrimAPI_MakeBox mb(gp_Pnt(
-			left_world.get<0>(),
-			left_world.get<1>(),
-			left_world.get<2>()
+			left_world.template get<0>(),
+			left_world.template get<1>(),
+			left_world.template get<2>()
 		), gp_Pnt(
-			right_world.get<0>(),
-			right_world.get<1>(),
-			right_world.get<2>()
+			right_world.template get<0>(),
+			right_world.template get<1>(),
+			right_world.template get<2>()
 		));
 
 		auto box = mb.Solid();
@@ -1564,6 +1628,7 @@ public:
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_offset_xy : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1572,10 +1637,10 @@ public:
 	}
 	symbol_value invoke(const scope_map& scope) const {
 		int d = scope.get_length("d");
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input");
+		Storage* voxels = scope.get_value<Storage*>("input");
 
 #if 0
-		auto current = (regular_voxel_storage*)voxels;
+		auto current = voxels;
 		while (d) {
 			auto ofs = threaded_post_process< offset<1, 2> >(scope.get_value<int>("THREADS"))(current);
 			if (current != voxels) {
@@ -1586,13 +1651,13 @@ public:
 			d--;
 		}
 #else
-		auto current = (regular_voxel_storage*) voxels->copy();
+		auto current = voxels->copy();
 		while (d) {
 			threaded_post_process< offset<1, 2> > tpp(scope.get_value<int>("THREADS"));
 			// @todo progress not propagated as it's within a loop
 			tpp.silent = silent;
 			auto ofs = tpp(current);
-			auto next = (regular_voxel_storage*) current->boolean_union(ofs);
+			auto next = current->boolean_union(ofs);
 			delete ofs;
 			delete current;
 			current = next;
@@ -1605,6 +1670,7 @@ public:
 };
 
 
+template <typename Storage = chunked_voxel_storage>
 class op_outmost : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1612,14 +1678,15 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input");
+		Storage* voxels = scope.get_value<Storage*>("input");
 		threaded_post_process<keep_outmost> tpp(1);
 		tpp.set_progress_callback(application_progress_callback);
 		tpp.silent = silent;
-		return tpp((regular_voxel_storage*)voxels);
+		return tpp(voxels);
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_count : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1627,13 +1694,14 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input");
+		Storage* voxels = scope.get_value<Storage*>("input");
 		function_arg_value_type var = (int) voxels->count();
 		return var;
 	}
 };
 
 
+template <typename Storage = chunked_voxel_storage>
 class op_free: public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1641,13 +1709,14 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input");
+		Storage* voxels = scope.get_value<Storage*>("input");
 		delete voxels;
 		symbol_value v;
 		return v;
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_assert : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1656,7 +1725,7 @@ public:
 	}
 	symbol_value invoke(const scope_map& scope) const {
 		try {
-			auto voxels = scope.get_value<abstract_voxel_storage*>("input");
+			auto voxels = scope.get_value<Storage*>("input");
 			if (voxels->count() == 0) {
 				throw assertion_error("Failed assert");
 			}
@@ -1671,6 +1740,7 @@ public:
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_volume : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1678,14 +1748,15 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input");
+		Storage* voxels = scope.get_value<Storage*>("input");
 		threaded_post_process<traversal_voxel_filler_separate_components> tpp(1);
 		tpp.set_progress_callback(application_progress_callback);
 		tpp.silent = silent;
-		return tpp((regular_voxel_storage*)voxels);
+		return tpp(voxels);
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_volume_2 : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1693,17 +1764,18 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input");
+		Storage* voxels = scope.get_value<Storage*>("input");
 		if (voxels->count() == 0) {
 			return voxels->empty_copy();
 		}
 		threaded_post_process<traversal_voxel_filler_inverse> tpp(1);
 		tpp.set_progress_callback(application_progress_callback);
 		tpp.silent = silent;
-		return ((regular_voxel_storage*)voxels);
+		return (voxels);
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_volume_inverted : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1711,14 +1783,15 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input");
+		Storage* voxels = scope.get_value<Storage*>("input");
 		threaded_post_process<traversal_voxel_filler_inverted> tpp(1);
 		tpp.set_progress_callback(application_progress_callback);
 		tpp.silent = silent;
-		return tpp((regular_voxel_storage*)voxels);
+		return tpp(voxels);
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_invert : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1726,11 +1799,12 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input");
+		Storage* voxels = scope.get_value<Storage*>("input");
 		return voxels->inverted();
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_fill_volume : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1738,15 +1812,15 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input");
-		abstract_voxel_storage* volume = threaded_post_process<traversal_voxel_filler_separate_components>(1)((regular_voxel_storage*)voxels);
-		abstract_voxel_storage* combined = volume->boolean_union(voxels);
+		Storage* voxels = scope.get_value<Storage*>("input");
+		Storage* volume = threaded_post_process<traversal_voxel_filler_separate_components>(1)(voxels);
+		Storage* combined = volume->boolean_union(voxels);
 		delete volume;
 		return combined;
 	}
 };
 
-template <abstract_voxel_storage*(abstract_voxel_storage::*Fn)(const abstract_voxel_storage*)>
+template <auto Fn, typename Storage = chunked_voxel_storage>
 class op_boolean : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1754,8 +1828,8 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		abstract_voxel_storage* a = scope.get_value<abstract_voxel_storage*>("a");
-		abstract_voxel_storage* b = scope.get_value<abstract_voxel_storage*>("b");
+		Storage* a = scope.get_value<Storage*>("a");
+		Storage* b = scope.get_value<Storage*>("b");
 		if (scope.get_value_or<int>("if_non_empty", 0) == 1 && b->count() == 0) {
 			return a;
 		}
@@ -1765,6 +1839,7 @@ public:
 
 #include "resample.h"
 
+template <typename Storage = chunked_voxel_storage>
 class op_resample : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1772,21 +1847,24 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input");
+		Storage* voxels = scope.get_value<Storage*>("input");
 		int value = scope.get_value<int>("factor");
-		return resampler(value)((regular_voxel_storage*)voxels);
+		return resampler(value)(voxels);
 	}
 };
 
-class op_union : public op_boolean<&abstract_voxel_storage::boolean_union> {};
-class op_subtract : public op_boolean<&abstract_voxel_storage::boolean_subtraction> {};
-class op_intersect : public op_boolean<&abstract_voxel_storage::boolean_intersection> {};
+template <typename Storage = chunked_voxel_storage>
+class op_union : public op_boolean<&Storage::boolean_union, Storage> {};
+template <typename Storage = chunked_voxel_storage>
+class op_subtract : public op_boolean<&Storage::boolean_subtraction, Storage> {};
+template <typename Storage = chunked_voxel_storage>
+class op_intersect : public op_boolean<&Storage::boolean_intersection, Storage> {};
 
 #include "shift.h"
 #include "sweep.h"
 #include "collapse.h"
 
-template <typename T>
+template <typename T, typename Storage = chunked_voxel_storage>
 class op_geom : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1794,15 +1872,15 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input");
+		Storage* voxels = scope.get_value<Storage*>("input");
 
 		int dx = scope.get_length("dx");
 		int dy = scope.get_length("dy");
 		int dz = scope.get_length("dz");
 
-		abstract_voxel_storage* until = nullptr;
+		Storage* until = nullptr;
 		try {
-			until = scope.get_value<abstract_voxel_storage*>("until");
+			until = scope.get_value<Storage*>("until");
 		} catch (scope_map::not_in_scope&) { }
 
 		boost::optional<int> max_depth;
@@ -1817,20 +1895,25 @@ public:
 	}
 };
 
-class op_shift: public op_geom<shift> {};
-class op_sweep : public op_geom<sweep> {};
-class op_collapse : public op_geom<collapse> {};
-class op_collapse_count : public op_geom<collapse_count> {};
+template <typename Storage = chunked_voxel_storage>
+class op_shift: public op_geom<shift, Storage> {};
+template <typename Storage = chunked_voxel_storage>
+class op_sweep : public op_geom<sweep, Storage> {};
+template <typename Storage = chunked_voxel_storage>
+class op_collapse : public op_geom<collapse, Storage> {};
+template <typename Storage = chunked_voxel_storage>
+class op_collapse_count : public op_geom<collapse_count, Storage> {};
 
-template <typename Pred>
+template <typename Pred, typename Storage = chunked_voxel_storage>
 class op_compare : public voxel_operation {
+public:
 	const std::vector<argument_spec>& arg_names() const {
 		// @todo this needs to be expanded to other types for rhs eventually
 		static std::vector<argument_spec> nm_ = { { true, "input", "voxels" }, { true, "rhs", "integer"} };
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		auto* voxels = (regular_voxel_storage*) scope.get_value<abstract_voxel_storage*>("input");
+		auto* voxels = scope.get_value<Storage*>("input");
 		auto rhs = (uint32_t)scope.get_value<int>("rhs");
 		
 		bit_t fmt;
@@ -1848,9 +1931,12 @@ class op_compare : public voxel_operation {
 	}
 };
 
-class op_greater : public op_compare<std::greater<size_t>> {};
-class op_less : public op_compare<std::less<size_t>> {};
+template <typename Storage = chunked_voxel_storage>
+class op_greater : public op_compare<std::greater<size_t>, Storage> {};
+template <typename Storage = chunked_voxel_storage>
+class op_less : public op_compare<std::less<size_t>, Storage> {};
 
+template <typename Storage = chunked_voxel_storage>
 class op_traverse : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1858,12 +1944,12 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		regular_voxel_storage* voxels = (regular_voxel_storage*) scope.get_value<abstract_voxel_storage*>("input");
-		regular_voxel_storage* seed = (regular_voxel_storage*) scope.get_value<abstract_voxel_storage*>("seed");
+		Storage* voxels = scope.get_value<Storage*>("input");
+		Storage* seed = scope.get_value<Storage*>("seed");
 
 		{
-			auto acvs_voxels = dynamic_cast<abstract_chunked_voxel_storage*>(voxels);
-			auto acvs_seed = dynamic_cast<abstract_chunked_voxel_storage*>(seed);
+			auto acvs_voxels = voxels;
+			auto acvs_seed = seed;
 
 			if (!acvs_voxels || !acvs_seed) {
 				throw std::runtime_error("Traversal operations are not supported on non-chunked storage");
@@ -1898,12 +1984,12 @@ public:
 			throw std::runtime_error("Connectedness should be 26 when using value");
 		}
 
-		regular_voxel_storage* output;
+		Storage* output;
 		if (use_value) {
 			voxel_uint32_t fmt;
-			output = (regular_voxel_storage*)voxels->empty_copy_as(&fmt);
+			output = voxels->empty_copy_as(&fmt);
 		} else {
-			output = (regular_voxel_storage*)voxels->empty_copy();
+			output = voxels->empty_copy();
 		}
 		
 		visitor<6> v6;
@@ -1920,7 +2006,7 @@ public:
 			} else if (pos.which == tagged_index::VOXEL) {
 				output->Set(pos.pos);
 			} else {
-				((abstract_chunked_voxel_storage*)output)->create_constant(pos.pos, 1U);
+				(output)->create_constant(pos.pos, 1U);
 			}
 		};
 
@@ -1939,6 +2025,37 @@ public:
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
+class op_hierarchical_traversal : public voxel_operation {
+public:
+    const std::vector<argument_spec>& arg_names() const {
+        static const std::vector<argument_spec> names{
+            {true,"input","voxels"}, {true,"surfaces","surfaceset"}, {true,"seed","voxels"},
+            {false,"factor","integer"}, {false,"levels","integer"},
+            {false,"algorithm","string"}, {false,"backend","string"}, {false,"device","integer"}};
+        return names;
+    }
+    symbol_value invoke(const scope_map& scope) const {
+        const int factor = scope.get_value_or<int>("factor",2);
+        const int levels = scope.get_value_or<int>("levels",1);
+        if (factor < 2 || levels < 0) throw std::invalid_argument("factor must be >= 2 and levels must be >= 0");
+        hierarchical_traversal_options options;
+        options.factor = size_t(factor);
+        options.levels = size_t(levels);
+        options.voxelizer = select_voxelizer(
+            scope.get_value_or<std::string>("algorithm",scope.get_value_or<std::string>("VOXELIZER","existing")),
+            scope.get_value_or<std::string>("backend",scope.get_value_or<std::string>("VOXEL_BACKEND","cpu")),
+            scope.get_value_or<int>("device",scope.get_value_or<int>("VOXEL_DEVICE",0)));
+        std::vector<voxel_triangle> triangles;
+        if (options.levels)
+            for (const auto& shape : *scope.get_value<geometry_collection_t*>("surfaces"))
+                append_voxel_triangles(shape.second,triangles);
+        return hierarchical_traversal(triangles,*scope.get_value<Storage*>("input"),
+                                      *scope.get_value<Storage*>("seed"),options).release();
+    }
+};
+
+template <typename Storage = chunked_voxel_storage>
 class op_constant_like : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1946,23 +2063,23 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		regular_voxel_storage* voxels = (regular_voxel_storage*)scope.get_value<abstract_voxel_storage*>("input");
+		Storage* voxels = scope.get_value<Storage*>("input");
 		int value = scope.get_value<int>("value");
 
-		abstract_chunked_voxel_storage* output;
+		Storage* output;
 
 		if (scope.has("type")) {
 			if (scope.get_value<std::string>("type") == "uint") {
 				voxel_uint32_t fmt;
-				output = (abstract_chunked_voxel_storage*)voxels->empty_copy_as(&fmt);
+				output = voxels->empty_copy_as(&fmt);
 			} else if (scope.get_value<std::string>("type") == "bit") {
 				bit_t fmt;
-				output = (abstract_chunked_voxel_storage*)voxels->empty_copy_as(&fmt);
+				output = voxels->empty_copy_as(&fmt);
 			} else {
 				throw std::runtime_error("not implemented");
 			}			
 		} else {
-			output = (abstract_chunked_voxel_storage*)voxels->empty_copy();
+			output = voxels->empty_copy();
 		}
 
 		if (value == 1) {
@@ -1976,6 +2093,7 @@ public:
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_copy : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1983,28 +2101,29 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		regular_voxel_storage* voxels = (regular_voxel_storage*)scope.get_value<abstract_voxel_storage*>("input");
+		Storage* voxels = scope.get_value<Storage*>("input");
 
-		abstract_chunked_voxel_storage* output;
+		Storage* output;
 
 		if (scope.has("type")) {
 			if (scope.get_value<std::string>("type") == "uint") {
 				voxel_uint32_t fmt;
-				output = (abstract_chunked_voxel_storage*)voxels->copy_as(&fmt);
+				output = voxels->copy_as(&fmt);
 			} else if (scope.get_value<std::string>("type") == "bit") {
 				bit_t fmt;
-				output = (abstract_chunked_voxel_storage*)voxels->copy_as(&fmt);
+				output = voxels->copy_as(&fmt);
 			} else {
 				throw std::runtime_error("not implemented");
 			}
 		} else {
-			output = (abstract_chunked_voxel_storage*)voxels->copy();
+			output = voxels->copy();
 		}
 
 		return output;
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_repeat_slice : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -2012,7 +2131,7 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		auto voxels = (chunked_voxel_storage<bit_t>*)scope.get_value<abstract_voxel_storage*>("input");
+		auto voxels = scope.get_value<Storage*>("input");
 		
 		auto grid_offset = voxels->grid_offset();
 		auto num_chunks = voxels->num_chunks();
@@ -2035,7 +2154,7 @@ public:
 			num_chunks.get(axis) += integer_ceil_div((size_t)repetitions, voxels->chunk_size());
 		}
 
-		abstract_chunked_voxel_storage* output = new chunked_voxel_storage<bit_t>(
+		Storage* output = new Storage(
 			grid_offset,
 			voxels->voxel_size(),
 			voxels->chunk_size(),
@@ -2075,7 +2194,7 @@ public:
 #ifdef WITH_IFC
 
 namespace {
-	class instance_by_attribute_map_filter : public instance_filter_t {
+	class instance_by_attribute_map_filter {
 	public:
 		typedef std::vector<std::pair<std::string, std::string> > values_t;
 	private:
@@ -2095,7 +2214,7 @@ namespace {
 					throw std::runtime_error(inst->declaration().name() + " has no attribute " + p.first);
 				}
 #ifdef IFCOPENSHELL_08
-				auto attr = inst->as<IfcUtil::IfcBaseEntity>()->data().get_attribute_value(idx);
+				auto attr = inst->as<IfcUtil::IfcBaseEntity>()->get_attribute_value(idx);
 				if (attr.isNull()) {
 #else
 				auto attr = inst->data().getArgument(idx);
@@ -2146,7 +2265,7 @@ namespace {
 	};
 
 	// @todo this is a very minimal implementation for specific cases
-	class instance_by_property_map_filter : public instance_filter_t {
+	class instance_by_property_map_filter {
 	public:
 		typedef std::vector<std::pair<std::string, function_arg_value_type> > values_t;
 	private:
@@ -2197,7 +2316,7 @@ namespace {
 											has_match = true;
 #ifdef IFCOPENSHELL_08
 											IfcUtil::IfcBaseClass* val = ((IfcUtil::IfcBaseEntity*)prop)->get("NominalValue");
-											auto val_attr = val->data().get_attribute_value(0);
+											auto val_attr = val->get_attribute_value(0);
 											if (val_attr.type() == IfcUtil::Argument_BOOL) {
 												auto v_ifc = (bool)val_attr;
 #else
@@ -2255,6 +2374,7 @@ namespace {
 	};
 }
 
+template <typename Storage = chunked_voxel_storage>
 class op_create_attr_filter : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -2277,11 +2397,12 @@ public:
 				vs.push_back({ p.first, s });
 			}
 		}
-		ifc_files_copy.filter = new instance_by_attribute_map_filter(vs);
+		ifc_files_copy.filter = instance_by_attribute_map_filter(vs);
 		return ifc_files_copy;
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_create_prop_filter : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -2304,13 +2425,14 @@ public:
 				vs.push_back({ p.first, s });
 			}
 		}
-		ifc_files_copy.filter = new instance_by_property_map_filter(vs);
+		ifc_files_copy.filter = instance_by_property_map_filter(vs);
 		return ifc_files_copy;
 	}
 };
 
 #endif
 
+template <typename Storage = chunked_voxel_storage>
 class op_mesh : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -2318,22 +2440,22 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		auto voxels = scope.get_value<abstract_voxel_storage*>("input");
+		auto voxels = scope.get_value<Storage*>("input");
 		auto use_value = scope.get_value_or<int>("use_value", -1);
 		auto with_components = scope.get_value_or<int>("with_components", -1);
 		auto filename = scope.get_value<std::string>("filename");
 		auto with_vertex_normals = scope.get_value_or<int>("with_vertex_normals", -1) == 1;
 
-		auto groups = (regular_voxel_storage*) scope.get_value_or<abstract_voxel_storage*>("groups", nullptr);
+		auto groups = scope.get_value_or<Storage*>("groups", nullptr);
 
 		std::ofstream ofs(filename.c_str());
 
 		if (groups) {
 			obj_export_helper helper(ofs);
 			std::map<uint32_t, size_t> counts;
-			group_by(groups, voxels, [&helper, &ofs](uint32_t id, abstract_voxel_storage* c) {
+			group_by(groups, voxels, [&helper, &ofs](uint32_t id, Storage* c) {
 				ofs << "g id-" << id << "\n";
-				((regular_voxel_storage*)c)->obj_export(helper, false, false);
+				(c)->obj_export(helper, false, false);
 			}
 #ifdef OLD_GROUP_BY
 			, scope.get_value_or<int>("THREADS", 1)
@@ -2344,9 +2466,9 @@ public:
 		} else {
 
 			if (voxels->value_bits() == 1) {
-				((regular_voxel_storage*)voxels)->obj_export(ofs, with_components != 0, false, with_vertex_normals);
+				(voxels)->obj_export(ofs, with_components != 0, false, with_vertex_normals);
 			} else {
-				((regular_voxel_storage*)voxels)->obj_export(ofs, with_components != 0 && use_value != 1, use_value == 1, with_vertex_normals);
+				(voxels)->obj_export(ofs, with_components != 0 && use_value != 1, use_value == 1, with_vertex_normals);
 			}
 		}
 		symbol_value v;
@@ -2354,7 +2476,7 @@ public:
 	}
 };
 
-template <int sweep_or_move>
+template <int sweep_or_move, typename Storage = chunked_voxel_storage>
 class op_local_sweep : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -2395,14 +2517,14 @@ public:
 };
 
 namespace {
-	void export_csv_or_obj(int mode, regular_voxel_storage* voxels, const std::string& filename) {
+	void export_csv_or_obj(int mode, chunked_voxel_storage* voxels, const std::string& filename) {
 		std::ofstream ofs(filename.c_str());
 
 		bool use_value = mode == 0 && (voxels->value_bits() == 32 || voxels->value_bits() == 64);
 
-		auto sz = dynamic_cast<abstract_chunked_voxel_storage*>(voxels)->voxel_size();
-		auto szl = (long)dynamic_cast<abstract_chunked_voxel_storage*>(voxels)->chunk_size();
-		auto left = dynamic_cast<abstract_chunked_voxel_storage*>(voxels)->grid_offset();
+		auto sz = voxels->voxel_size();
+		auto szl = (long)voxels->chunk_size();
+		auto left = voxels->grid_offset();
 
 		uint32_t v;
 		normal_and_curvature<int16_t> v2;
@@ -2443,7 +2565,7 @@ namespace {
 	}
 }
 
-template <int mode=0>
+template <int mode=0, typename Storage = chunked_voxel_storage>
 class op_export_csv : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -2451,7 +2573,7 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		auto voxels = (regular_voxel_storage*) scope.get_value<abstract_voxel_storage*>("input");
+		auto voxels = scope.get_value<Storage*>("input");
 		auto filename = scope.get_value<std::string>("filename");
 		
 		export_csv_or_obj(mode, voxels, filename);
@@ -2461,6 +2583,7 @@ public:
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_component_foreach : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -2468,11 +2591,11 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		abstract_voxel_storage* voxels = scope.get_value<abstract_voxel_storage*>("input");
+		Storage* voxels = scope.get_value<Storage*>("input");
 		const std::string& function_name = scope.get_value<std::string>("function");
 		const std::string& argument_name = scope.get_value<std::string>("argument");
 
-		auto fn = [&scope, &function_name, &argument_name](regular_voxel_storage* c) {
+		auto fn = [&scope, &function_name, &argument_name](Storage* c) {
 			std::cout << "Component " << c->count() << std::endl;
 			auto scope_copy = scope;
 			scope_copy.functions = scope.functions;
@@ -2484,7 +2607,7 @@ public:
 		if (voxels->value_bits() == 1) {
 			// Invoke by connected component traversal
 
-			connected_components((regular_voxel_storage*)voxels, fn);
+			connected_components(voxels, fn);
 		} else if (voxels->value_bits() == 32) {
 			// Invoke by uint32 value groups
 
@@ -2493,14 +2616,14 @@ public:
 			uint32_t v;
 			static bit_t fmt;
 
-			std::map<uint32_t, abstract_voxel_storage*> map;
+			std::map<uint32_t, Storage*> map;
 
-			for (auto& ijk : *(regular_voxel_storage*)voxels) {
+			for (auto& ijk : *voxels) {
 				voxels->Get(ijk, &v);
 				if (v == 0) {
 					continue;
 				}
-				abstract_voxel_storage* r;
+				Storage* r;
 				auto it = map.find(v);
 				if (it == map.end()) {
 					map.insert({ v, r = voxels->empty_copy_as(&fmt) });
@@ -2511,7 +2634,7 @@ public:
 			}
 
 			for (auto& r : map) {
-				fn((regular_voxel_storage*)r.second);
+				fn(r.second);
 				delete r.second;
 			}
 		}
@@ -2521,6 +2644,7 @@ public:
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_normal_estimate : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -2531,7 +2655,7 @@ public:
 		static normal_and_curvature_t fmt;
 		normal_and_curvature<int16_t> v;
 
-		auto voxels = (regular_voxel_storage*)scope.get_value<abstract_voxel_storage*>("input");
+		auto voxels = scope.get_value<Storage*>("input");
 		auto result = voxels->empty_copy_as(&fmt);
 
 		const int max_depth = scope.get_value<int>("max_depth");
@@ -2561,7 +2685,7 @@ public:
 			coords.reserve(box_dim * box_dim * box_dim);
 
 			for (auto it = voxels->begin(); it != voxels->end(); ++it) {
-				if (num_threads && thread_id && ((*it).get<2>() % *num_threads) != *thread_id) {
+				if (num_threads && thread_id && ((*it).template get<2>() % *num_threads) != *thread_id) {
 					continue;
 				}
 
@@ -2630,6 +2754,7 @@ public:
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_dimensionality_estimate : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -2651,7 +2776,7 @@ public:
 		static normal_and_curvature_t fmt;
 		normal_and_curvature<int16_t> v;
 
-		auto voxels = (regular_voxel_storage*)scope.get_value<abstract_voxel_storage*>("input");
+		auto voxels = scope.get_value<Storage*>("input");
 		auto result = voxels->empty_copy_as(&fmt);
 
 		boost::optional<int> max_depth, max_depth_2, neighbourhood_size;
@@ -2696,9 +2821,9 @@ public:
 		int reposition = scope.get_value_or<int>("reposition", 0) ? 2 : 1;
 
 		uint32_t u32;
-		abstract_voxel_storage* topo_dist_from_exterior = nullptr;
+		Storage* topo_dist_from_exterior = nullptr;
 		if (inward_distance_approximate || inward_distance_skip) {
-			auto inverted = (regular_voxel_storage*) voxels->inverted();
+			auto inverted = voxels->inverted();
 			voxel_uint32_t fmt;
 			topo_dist_from_exterior = voxels->empty_copy_as(&fmt);
 			auto inner_shell = offset<>()(inverted);
@@ -2741,7 +2866,7 @@ public:
 			}
 
 			for (auto it = voxels->begin(); it != voxels->end(); ++it) {
-				if (num_threads && thread_id && ((*it).get<2>() % *num_threads) != *thread_id) {
+				if (num_threads && thread_id && ((*it).template get<2>() % *num_threads) != *thread_id) {
 					continue;
 				}
 				visitor<26> vis;
@@ -2854,7 +2979,8 @@ public:
 						// Find point in neighborhood closest to median
 						auto minl = std::numeric_limits<double>::infinity();
 						Eigen::RowVectorXf p;
-						for (const auto& r : points.rowwise()) {
+						for (Eigen::Index row = 0; row < points.rows(); ++row) {
+							const auto r = points.row(row);
 							auto l = (r - mean).norm();
 							if (l < minl) {
 								minl = l;
@@ -2863,9 +2989,9 @@ public:
 						}
 
 						// Assign to seed to reposition neighborhood around found median
-						seed.get<0>() = (size_t)p.data()[0];
-						seed.get<1>() = (size_t)p.data()[1];
-						seed.get<2>() = (size_t)p.data()[2];
+						seed.template get<0>() = (size_t)p.data()[0];
+						seed.template get<1>() = (size_t)p.data()[1];
+						seed.template get<2>() = (size_t)p.data()[2];
 
 						// Continue within outer loop to restart traversal from new seed
 						continue;
@@ -2936,18 +3062,18 @@ public:
 					auto mod = (*it) % 2;
 					vec_n<3, float> accum;
 					float n_accum = 0;
-					for (int di = mod.get<0>() ? -1 : 0; di < (mod.get<0>() ? 2 : 1); ++di) {
-						for (int dj = mod.get<1>() ? -1 : 0; dj < (mod.get<1>() ? 2 : 1); ++dj) {
-							for (int dk = mod.get<2>() ? -1 : 0; dk < (mod.get<2>() ? 2 : 1); ++dk) {
+					for (int di = mod.template get<0>() ? -1 : 0; di < (mod.template get<0>() ? 2 : 1); ++di) {
+						for (int dj = mod.template get<1>() ? -1 : 0; dj < (mod.template get<1>() ? 2 : 1); ++dj) {
+							for (int dk = mod.template get<2>() ? -1 : 0; dk < (mod.template get<2>() ? 2 : 1); ++dk) {
 								if (di == 0 && dj == 0 && dk == 0) {
 									continue;
 								}
-								auto ijk = (*it).as<long>() + make_vec<long>(di, dj, dk);
-								if ((ijk > 0).all() && (ijk.as<size_t>() < voxels->extents()).all()) {
-									auto ijk_unsigned = ijk.as<size_t>();
+								auto ijk = (*it).template as<long>() + make_vec<long>(di, dj, dk);
+								if ((ijk > 0).all() && (ijk.template as<size_t>() < voxels->extents()).all()) {
+									auto ijk_unsigned = ijk.template as<size_t>();
 									if (voxels->Get(ijk_unsigned)) {
 										result->Get(*it, &v);
-										auto vf = v.convert<float>();
+										auto vf = v.template convert<float>();
 										accum += make_vec<float>(vf.nxyz_curv[0], vf.nxyz_curv[1], vf.nxyz_curv[2]);
 										n_accum += 1;
 									}
@@ -2958,9 +3084,9 @@ public:
 					if (n_accum) {
 						accum /= n_accum;
 						v.nxyz_curv = {
-							(int16_t)(accum.get<0>() * (float)(std::numeric_limits<int16_t>::max() - 1)),
-							(int16_t)(accum.get<1>()* (float)(std::numeric_limits<int16_t>::max() - 1)),
-							(int16_t)(accum.get<2>()* (float)(std::numeric_limits<int16_t>::max() - 1)),
+							(int16_t)(accum.template get<0>() * (float)(std::numeric_limits<int16_t>::max() - 1)),
+							(int16_t)(accum.template get<1>()* (float)(std::numeric_limits<int16_t>::max() - 1)),
+							(int16_t)(accum.template get<2>()* (float)(std::numeric_limits<int16_t>::max() - 1)),
 							0
 						};
 						result->Set(*it, &v);
@@ -2978,12 +3104,12 @@ public:
 namespace {
 	class check_curvature_and_normal_deviation {
 	private:
-		regular_voxel_storage* voxels_;
+		chunked_voxel_storage* voxels_;
 		normal_and_curvature<float> seed_data_float_;
 		double angular_tolerance_, max_curvature_;
 
 	public:
-		check_curvature_and_normal_deviation(regular_voxel_storage* voxels, const vec_n<3, size_t>& seed, double angular_tolerance, double max_curvature)
+		check_curvature_and_normal_deviation(chunked_voxel_storage* voxels, const vec_n<3, size_t>& seed, double angular_tolerance, double max_curvature)
 			: voxels_(voxels)
 			, angular_tolerance_(angular_tolerance)
 			, max_curvature_(max_curvature)
@@ -3016,6 +3142,7 @@ namespace {
 	};
 }
 
+template <typename Storage = chunked_voxel_storage>
 class op_segment : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -3026,7 +3153,7 @@ public:
 		static bit_t bits;
 		static voxel_uint32_t uints;
 		
-		auto voxels = (regular_voxel_storage*)scope.get_value<abstract_voxel_storage*>("input");
+		auto voxels = scope.get_value<Storage*>("input");
 		if (voxels->value_bits() != normal_and_curvature_t::size_in_bits) {
 			throw std::runtime_error("Expected normal and curvature voxel type");
 		}
@@ -3034,9 +3161,9 @@ public:
 		const double angular_tolerance = scope.get_value_or<double>("angular_tolerance", 0.1);
 		const double max_curvature = scope.get_value_or<double>("max_curvature", 0.01);
 		
-		auto result = (regular_voxel_storage*)voxels->empty_copy_as(&uints);
+		auto result = voxels->empty_copy_as(&uints);
 
-		auto voxels_bit = (regular_voxel_storage*) voxels->copy_as(&bits);
+		auto voxels_bit = voxels->copy_as(&bits);
 
 		uint32_t component_index = 0;
 
@@ -3066,7 +3193,7 @@ public:
 			normal_and_curvature<int16_t> A;
 			voxels->Get(*seed, &A);
 
-			if (A.convert<float>().curvature() > max_curvature) {
+			if (A.template convert<float>().curvature() > max_curvature) {
 				break;
 			}
 
@@ -3094,6 +3221,7 @@ public:
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_keep_neighbours : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -3101,11 +3229,11 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		auto voxels = (regular_voxel_storage*)scope.get_value<abstract_voxel_storage*>("input");
-		auto result = (regular_voxel_storage*)voxels->empty_copy();
+		auto voxels = scope.get_value<Storage*>("input");
+		auto result = voxels->empty_copy();
 		const auto num_neighbours = (size_t) scope.get_value<int>("num_neighbours");
 		const auto connectivity = scope.get_value<int>("connectivity");
-		auto extents = voxels->extents().as<long>();
+		auto extents = voxels->extents().template as<long>();
 
 		for (auto it = voxels->begin(); it != voxels->end(); ++it) {
 			size_t num = 0;
@@ -3132,9 +3260,9 @@ public:
 							if (i == 0 && j == 0 && k == 0) {
 								continue;
 							}
-							auto ijk2 = (*it).as<long>() + make_vec<long>(i, j, k);
+							auto ijk2 = (*it).template as<long>() + make_vec<long>(i, j, k);
 							if ((ijk2 >= 0).all() && (ijk2 < extents).all()) {
-								if (voxels->Get(ijk2.as<size_t>())) {
+								if (voxels->Get(ijk2.template as<size_t>())) {
 									++num;
 								}
 							}
@@ -3154,6 +3282,7 @@ public:
 };
 
 
+template <typename Storage = chunked_voxel_storage>
 class op_count_neighbours : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -3161,11 +3290,11 @@ public:
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
-		auto voxels = (regular_voxel_storage*)scope.get_value<abstract_voxel_storage*>("input");
+		auto voxels = scope.get_value<Storage*>("input");
 		voxel_uint32_t u32;
-		auto result = (regular_voxel_storage*)voxels->empty_copy_as(&u32);
+		auto result = voxels->empty_copy_as(&u32);
 		const auto connectivity = scope.get_value<int>("connectivity");
-		auto extents = voxels->extents().as<long>();
+		auto extents = voxels->extents().template as<long>();
 
 		for (auto it = voxels->begin(); it != voxels->end(); ++it) {
 			uint32_t num = 0;
@@ -3192,9 +3321,9 @@ public:
 							if (i == 0 && j == 0 && k == 0) {
 								continue;
 							}
-							auto ijk2 = (*it).as<long>() + make_vec<long>(i, j, k);
+							auto ijk2 = (*it).template as<long>() + make_vec<long>(i, j, k);
 							if ((ijk2 >= 0).all() && (ijk2 < extents).all()) {
-								if (voxels->Get(ijk2.as<size_t>())) {
+								if (voxels->Get(ijk2.template as<size_t>())) {
 									++num;
 								}
 							}
@@ -3211,6 +3340,7 @@ public:
 	}
 };
 
+template <typename Storage = chunked_voxel_storage>
 class op_set : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -3221,19 +3351,19 @@ public:
 		auto x = scope.get_length_f("x");
 		auto y = scope.get_length_f("y");
 		auto z = scope.get_length_f("z");
-		abstract_voxel_storage* vs;
+		Storage* vs;
 		if (scope.has("input")) {
-			vs = scope.get_value<abstract_voxel_storage*>("input");
+			vs = scope.get_value<Storage*>("input");
 		} else {
 			double vsize = scope.get_value<double>("VOXELSIZE");
 			int cs = scope.get_value<int>("CHUNKSIZE");
 			int t = scope.get_value<int>("THREADS");
-			vs = new chunked_voxel_storage<bit_t>(x - vsize * 8, y - vsize * 8, z - vsize * 8, vsize, 8, 8, 8, cs);
+			vs = new Storage(x - vsize * 8, y - vsize * 8, z - vsize * 8, vsize, 17, 17, 17, cs);
 		}
 		vec_n<3, size_t> ijk;
-		vs->GetVoxelX(x, ijk.get<0>());
-		vs->GetVoxelY(y, ijk.get<1>());
-		vs->GetVoxelZ(z, ijk.get<2>());
+		vs->GetVoxelX(x, ijk.template get<0>());
+		vs->GetVoxelY(y, ijk.template get<1>());
+		vs->GetVoxelZ(z, ijk.template get<2>());
 		vs->Set(ijk);
 		return vs;
 	}
@@ -3241,8 +3371,8 @@ public:
 
 
 template <typename T>
-T* instantiate() {
-	return new T();
+voxel_operation_entry* instantiate() {
+	return new voxel_operation_entry(T{});
 }
 
 class symbol_value_assignment_visitor {
@@ -3294,12 +3424,12 @@ void operator()(filtered_files_t const v) const {
 	(*v_) = v;
 }
 
-void operator()(geometry_collection_t* const v) const {
+void operator()(geometry_collection_t* v) const {
 	assert_type("surfaceset");
 	(*v_) = v;
 }
 
-void operator()(abstract_voxel_storage* const v) const {
+void operator()(chunked_voxel_storage* v) const {
 	assert_type("voxels");
 	(*v_) = v;
 }
@@ -3351,7 +3481,7 @@ public:
 		statement_(statement) {}
 
 	symbol_value run(const statement_type& st, scope_map& context) {
-		voxel_operation* op = voxel_operation_map::create(statement_.call().name());
+		std::unique_ptr<voxel_operation_entry> op(voxel_operation_map::create(statement_.call().name()));
 		op->application_progress_callback = application_progress_callback;
 		op->silent = silent;
 
@@ -3420,12 +3550,11 @@ public:
 			context.erase(boost::get<std::string>(statement_.call().args().front().value()));
 		}
 
-		delete op;
 
 		return r;
 	}
 };
 
-scope_map run(const std::vector<statement_or_function_def>& statements, double size, size_t threads = 0, size_t chunk_size = 128, bool with_mesh = false, bool with_progress_on_cout = false, bool no_vox = false, bool with_point_cloud = false);
+scope_map run(const std::vector<statement_or_function_def>& statements, double size, size_t threads = 0, size_t chunk_size = 128, bool with_mesh = false, bool with_progress_on_cout = false, bool no_vox = false, bool with_point_cloud = false, const std::string& voxelizer = "existing", const std::string& backend = "cpu", int device = 0);
 
 #endif

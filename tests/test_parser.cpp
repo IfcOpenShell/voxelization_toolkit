@@ -16,8 +16,6 @@
 TEST(Voxelfile, Parser) {
 	const std::string input_filename = ".." DIRSEP "tests" DIRSEP "fixtures" DIRSEP "voxelfile3.txt";
 
-	factory::mmap("vox");
-
 	std::ifstream ifs(input_filename.c_str(), std::ios::binary);
 	ifs.seekg(0, ifs.end);
 	size_t size = ifs.tellg();

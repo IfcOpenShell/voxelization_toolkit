@@ -45,7 +45,7 @@ TEST(NormalEstimation, OCC) {
 	double x0, y0, z0, x1, y1, z1;
 	B.Get(x0, y0, z0, x1, y1, z1);
 	
-	auto storage = new chunked_voxel_storage<bit_t>(
+	auto storage = new chunked_voxel_storage(
 		x0 - d, 
 		y0 - d, 
 		z0 - d, d, 
@@ -88,7 +88,7 @@ TEST(NormalEstimation, OCC) {
 
 	/*{
 		std::ofstream ofs("m2.obj");
-		((chunked_voxel_storage<bit_t>*)selection)->obj_export(ofs);
+		(selection)->obj_export(ofs);
 	}
 
 	storage->boolean_subtraction_inplace(selection);

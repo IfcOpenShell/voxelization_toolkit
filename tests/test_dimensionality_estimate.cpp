@@ -9,7 +9,7 @@ TEST(Dimensionality, Estimate) {
 	using std::chrono::duration;
 	using std::chrono::high_resolution_clock;
 
-	auto storage = new chunked_voxel_storage<bit_t>(0., 0., 0., 0.1, 10, 10, 10, 10);
+	auto storage = new chunked_voxel_storage(0., 0., 0., 0.1, 10, 10, 10, 10);
 
 	for (size_t i = 1; i < 8; ++i) {
 		for (size_t j = 1; j < 8; ++j) {
@@ -49,7 +49,7 @@ TEST(Dimensionality, Estimate) {
 
 		ASSERT_EQ(v.which(), 3);
 
-		auto vp = boost::get<abstract_voxel_storage*>(v);
+		auto vp = boost::get<chunked_voxel_storage*>(v);
 
 		ASSERT_EQ(vp->value_bits(), 4 * 2 * 8);
 

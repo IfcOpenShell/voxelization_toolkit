@@ -11,7 +11,7 @@
 
 TEST(Voxelizer, Volume) {
 	const double d = 0.1;
-	auto storage = new chunked_voxel_storage<bit_t>(-d, -d, -d, d, 100, 100, 100, 16);
+	auto storage = new chunked_voxel_storage(-d, -d, -d, d, 100, 100, 100, 16);
 
 	BRepPrimAPI_MakeBox mb(8., 8., 8.);
 	auto vox = voxelizer(mb.Solid(), storage);
@@ -38,7 +38,7 @@ TEST(Voxelizer, Volume) {
 	*/
 
 	auto r = normal_estimate.invoke(arguments);
-	auto result = (regular_voxel_storage*)boost::get<abstract_voxel_storage*>(r);
+	auto result = boost::get<chunked_voxel_storage*>(r);
 
 	std::cout << "Num voxels with normals " << result->count() << std::endl;
 
@@ -117,7 +117,7 @@ TEST(Voxelizer, Volume) {
 	}
 
 	r = segment.invoke(arguments2);
-	auto result2 = (regular_voxel_storage*)boost::get<abstract_voxel_storage*>(r);
+	auto result2 = boost::get<chunked_voxel_storage*>(r);
 	
 	size_t v2;
 	std::map<size_t, size_t> element_counts;

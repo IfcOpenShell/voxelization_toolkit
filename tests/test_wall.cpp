@@ -7,7 +7,7 @@
 #ifdef IFCOPENSHELL_05
 #include <ifcgeom/IfcGeomIterator.h>
 using namespace Ifc2x3;
-#else
+#elif !defined(IFCOPENSHELL_08)
 #include <ifcgeom_schema_agnostic/IfcGeomIterator.h>
 #endif
 #endif

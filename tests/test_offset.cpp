@@ -5,7 +5,7 @@
 #include <BRepPrimAPI_MakeBox.hxx>
 
 TEST(Postproc, Offset) {
-	auto storage = new chunked_voxel_storage<bit_t>(0., 0., 0., 0.1, 10, 10, 10, 10);
+	auto storage = new chunked_voxel_storage(0., 0., 0., 0.1, 10, 10, 10, 10);
 
 	for (size_t i = 2; i < 5; ++i) {
 		for (size_t j = 2; j < 5; ++j) {

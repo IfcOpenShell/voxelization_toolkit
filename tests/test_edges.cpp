@@ -8,7 +8,7 @@
 #include <BRepPrimAPI_MakeBox.hxx>
 
 TEST(Volume, DISABLED_Edges) {
-	auto storage = new chunked_voxel_storage<bit_t>(0., 0., 0., 0.1, 1000, 1000, 100, 32);
+	auto storage = new chunked_voxel_storage(0., 0., 0., 0.1, 1000, 1000, 100, 32);
 
 	for (int i = 0; i < 10; ++i) {
 		for (int j = 0; j < 10; ++j) {

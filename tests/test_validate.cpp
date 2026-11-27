@@ -12,7 +12,7 @@
 
 namespace {
 	void voxelize(double vsize, bool rotated) {
-		auto storage = new chunked_voxel_storage<bit_t>(0., 0., 0., vsize, 10. / vsize, 10. / vsize, 10. / vsize, 32);
+		auto storage = new chunked_voxel_storage(0., 0., 0., vsize, 10. / vsize, 10. / vsize, 10. / vsize, 32);
 
 		gp_Ax2 ax;
 		if (rotated) {
@@ -54,7 +54,7 @@ namespace {
 		storage->obj_export(fs);
 		*/
 		
-		regular_voxel_storage* volume;
+		chunked_voxel_storage* volume;
 		{
 			std::clock_t c_start = std::clock();
 			traversal_voxel_filler_inverse filler;

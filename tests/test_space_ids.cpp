@@ -1,13 +1,16 @@
 #include "../voxelizer.h"
 #include "../writer.h"
 #include "../processor.h"
+#ifdef IFCOPENSHELL_08
+#include "../voxec.h"
+#endif
 
 #ifdef WITH_IFC
 #include <ifcparse/IfcFile.h>
 #ifdef IFCOPENSHELL_05
 #include <ifcgeom/IfcGeomIterator.h>
 using namespace Ifc2x3;
-#else
+#elif !defined(IFCOPENSHELL_08)
 #include <ifcgeom_schema_agnostic/IfcGeomIterator.h>
 #endif
 #endif
@@ -26,6 +29,10 @@ using namespace Ifc2x3;
 
 #if defined(WITH_IFC) && !defined(IFCOPENSHELL_05)
 TEST(Voxelization, IfcSpaceIds) {
+#ifdef IFCOPENSHELL_08
+    Logger::Root().SetOutput(&std::cerr, &std::cerr);
+    json_logger::register_output(json_logger::FMT_TEXT, &std::cerr);
+#endif
 	const std::string input_filename = ".." DIRSEP "tests" DIRSEP "fixtures" DIRSEP "duplex.ifc";
 
 	IfcParse::IfcFile ifc_file(input_filename);
@@ -34,6 +41,16 @@ TEST(Voxelization, IfcSpaceIds) {
 
 	ASSERT_TRUE(ifc_file.good());
 
+#ifdef IFCOPENSHELL_08
+	filtered_files_t files;
+	files.files.push_back(&ifc_file);
+	scope_map arguments;
+	arguments["input"] = files;
+	arguments["include"] = function_arg_value_type(std::vector<std::string>{"IfcSpace"});
+	std::unique_ptr<geometry_collection_t> geometry(
+		boost::get<geometry_collection_t*>(op_create_geometry<chunked_voxel_storage>{}.invoke(arguments)));
+	geometry_collection_t& geoms = *geometry;
+#else
 	IfcGeom::IteratorSettings settings_surface;
 	settings_surface.set(IfcGeom::IteratorSettings::DISABLE_TRIANGULATION, true);
 	settings_surface.set(IfcGeom::IteratorSettings::USE_WORLD_COORDS, true);
@@ -59,6 +76,7 @@ TEST(Voxelization, IfcSpaceIds) {
 			break;
 		}
 	}
+#endif
 	
 	Bnd_Box global_bounds;
 	for (auto& P : geoms) {
@@ -75,7 +93,7 @@ TEST(Voxelization, IfcSpaceIds) {
 	y1 -= d * 5;
 	z1 -= d * 5;
 
-	chunked_voxel_storage<voxel_uint32_t>* storage = new chunked_voxel_storage<voxel_uint32_t>(x1, y1, z1, d, nx, ny, nz, 64);
+	chunked_voxel_storage* storage = new chunked_voxel_storage(x1, y1, z1, d, nx, ny, nz, 64, voxel_uint32_t{});
 
 	{
 		progress_writer progress_1("test_space_ids");

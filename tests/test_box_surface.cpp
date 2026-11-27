@@ -8,7 +8,7 @@
 
 TEST(Voxelizer, Volume) {
 	const double d = 0.1;
-	auto storage = new continuous_voxel_storage<bit_t>(-d, -d, -d, d, 100, 100, 100);
+	auto storage = new chunked_voxel_storage(-d, -d, -d, d, 100, 100, 100, 1);
 
 	BRepPrimAPI_MakeBox mb(8., 8., 8.);
 	auto vox = voxelizer(mb.Solid(), storage);

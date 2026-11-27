@@ -5,10 +5,10 @@
 
 class sweep {
 public:
-	abstract_voxel_storage* until = nullptr;
+	chunked_voxel_storage* until = nullptr;
 	boost::optional<int> max_depth;
 
-	regular_voxel_storage* operator()(abstract_voxel_storage* storage, int dx, int dy, int dz) {
+	chunked_voxel_storage* operator()(chunked_voxel_storage* storage, int dx, int dy, int dz) {
 		int d[3] = { dx, dy, dz };
 		int nonzero = 0;
 		int D = -1;
@@ -26,7 +26,7 @@ public:
 		uint32_t v = 1;
 		const bool use_count = storage->value_bits() == 32;
 
-		regular_voxel_storage* swepts = (regular_voxel_storage*) storage->copy();
+		chunked_voxel_storage* swepts = storage->copy();
 		auto bounds = storage->bounds();
 
 		auto extents = swepts->extents().as<long>();

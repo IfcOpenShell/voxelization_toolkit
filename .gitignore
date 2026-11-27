@@ -25,9 +25,13 @@
 *.la
 *.a
 *.lib
+*.exp
 
 # Executables
 *.exe
 *.out
 *.app
 build/
+__pycache__/
+*.pyc
+/local/

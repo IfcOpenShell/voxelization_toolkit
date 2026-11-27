@@ -21,7 +21,9 @@ int main(int argc, char** argv) {
 		("size,d", po::value<double>(), "voxel size in meters")
 		("padding,p", po::value<size_t>(), "padding around geometry bounding box (default=32)")
 		("chunk,c", po::value<size_t>(), "chunk size in number of voxels")
-		("mmap,m", "use memory-mapped files instead of pure RAM")
+        ("voxelizer", po::value<std::string>()->default_value("existing"), "voxelizer algorithm: two_pass or existing")
+        ("backend", po::value<std::string>()->default_value("cpu"), "executor: cpu or cuda (optional plugin)")
+        ("device", po::value<int>()->default_value(0), "CUDA device ordinal")
 		("mesh", "emit obj mesh for the last instruction")
 		("with-pointcloud", "emit point cloud for every voxel grid variable")
 		("no-vox", "do not write binary dumps")
@@ -51,7 +53,7 @@ int main(int argc, char** argv) {
 		std::cout << "Available commands:" << std::endl << std::endl;
 		auto& m = voxel_operation_map::map();
 		for (auto& p : m) {
-			voxel_operation* op = voxel_operation_map::create(p.first);
+			voxel_operation_entry* op = voxel_operation_map::create(p.first);
 			std::cout << "### " << p.first << "()" << std::endl << std::endl;
 			std::cout << "name|required|type" << std::endl;
 			std::cout << "---|---|---" << std::endl;
@@ -135,8 +137,9 @@ int main(int argc, char** argv) {
 	boost::optional<std::string> error;
 
 	try {
-		run(tree, d, threads.get_value_or(1), chunk.get_value_or(128), with_mesh, quiet, no_vox, with_pointcloud);
-	} catch (const std::runtime_error& e) {
+		run(tree, d, threads.get_value_or(1), chunk.get_value_or(128), with_mesh, quiet, no_vox, with_pointcloud,
+            vmap["voxelizer"].as<std::string>(), vmap["backend"].as<std::string>(), vmap["device"].as<int>());
+	} catch (const std::exception& e) {
 		error = std::string(e.what());
 	} catch (const Standard_Failure& e) {
 		if (e.GetMessageString()) {

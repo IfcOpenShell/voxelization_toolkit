@@ -1,73 +1,49 @@
 #include "../voxelizer.h"
-#include "../writer.h"
-
 #include <gtest/gtest.h>
-
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepMesh_IncrementalMesh.hxx>
 
-TEST(Voxelizer, ChunkPrimitives) {
-	auto storage = new chunked_voxel_storage<bit_t>(0., 0., 0., 0.1, 200, 150, 10, 32);
+TEST(Voxelizer, ChunkPrimitivesMatchExplicitScanlines) {
+    chunked_voxel_storage compressed(0, 0, 0, 1, 16, 16, 8, 4);
+    chunked_voxel_storage explicit_storage(0, 0, 0, 1, 16, 16, 8, 4);
+    BRepBuilderAPI_MakePolygon polygon(gp_Pnt(1, 1, 2), gp_Pnt(14, 1, 2),
+                                      gp_Pnt(14, 14, 2), gp_Pnt(1, 14, 2), true);
+    TopoDS_Face face = BRepBuilderAPI_MakeFace(polygon.Wire()).Face();
+    voxelizer<chunked_voxel_storage>(face, &compressed, true, true).Convert();
+    voxelizer<chunked_voxel_storage>(face, &explicit_storage, false, true).Convert();
+    ASSERT_GT(compressed.count(), 0);
+    ASSERT_EQ(compressed.count(), explicit_storage.count());
+    for (size_t x = 0; x < 16; ++x)
+        for (size_t y = 0; y < 16; ++y)
+            for (size_t z = 0; z < 8; ++z)
+                EXPECT_EQ(compressed.Get(make_vec(x, y, z)), explicit_storage.Get(make_vec(x, y, z)));
+    auto chunk = compressed.get_chunk(make_vec<size_t>(1, 1, 0));
+    ASSERT_NE(chunk, nullptr);
+    EXPECT_FALSE(chunk->is_explicit());
+}
 	
-	{
-		BRepBuilderAPI_MakePolygon mp(gp_Pnt(1, 1, 0), gp_Pnt(16, 1, 0), gp_Pnt(16, 9.8, 0), gp_Pnt(1, 9.8, 0), true);
-		BRepBuilderAPI_MakeFace mf(mp.Wire());
-		TopoDS_Face face = mf.Face();
+TEST(Voxelizer, NonBitPrimitivesPreserveFormat) {
+    chunked_voxel_storage storage(0, 0, 0, 1, 16, 16, 8, 4, voxel_uint32_t{});
+    BRepBuilderAPI_MakePolygon polygon(gp_Pnt(1, 1, 2), gp_Pnt(14, 1, 2),
+                                      gp_Pnt(14, 14, 2), gp_Pnt(1, 14, 2), true);
+    TopoDS_Face face = BRepBuilderAPI_MakeFace(polygon.Wire()).Face();
+    voxelizer<chunked_voxel_storage>(face, &storage).Convert();
+    auto chunk = storage.get_chunk(make_vec<size_t>(1, 1, 0));
+    ASSERT_NE(chunk, nullptr);
+    EXPECT_EQ(chunk->value_bits(), 32);
+    uint32_t value = 0;
+    storage.Get(make_vec<size_t>(5, 5, 2), &value);
+    EXPECT_NE(value, 0);
+}
 
-		auto vox = voxelizer(face, storage);
-		vox.Convert();
-	}
-
-	voxel_writer writer;
-	writer.SetVoxels(storage);
-	writer.Write("test_voxelizer.vox");
-
-	return;
-
-	EXPECT_TRUE((storage->num_chunks() == vec_n<3>(4U, 4U, 1U)).all());
-	EXPECT_TRUE(storage->get_chunk(make_vec<size_t>(0U, 0U, 0U))->is_explicit());
-	std::array< vec_n<3, size_t>, 2 > out;
-	storage->chunk_extents(make_vec<size_t>( 1U,1U,0U), out);
-	std::cerr << out[0].format() << " - " << out[1].format() << std::endl;
-	EXPECT_FALSE(storage->get_chunk(make_vec<size_t>(1U, 1U, 0U))->is_explicit());
-
-	{
-		BRepBuilderAPI_MakePolygon mp(gp_Pnt(1, 1, 0.5), gp_Pnt(9.8, 1, 0.5), gp_Pnt(9.8, 9.8, 0.5), gp_Pnt(1, 9.8, 0.5), true);
-		BRepBuilderAPI_MakeFace mf(mp.Wire());
-		TopoDS_Face face = mf.Face();
-
-		auto vox = voxelizer(face, storage);
-		vox.Convert();
-	}
-
-	EXPECT_TRUE((storage->num_chunks() == vec_n<3>(4U, 4U, 1U)).all());
-	EXPECT_TRUE(storage->get_chunk(make_vec<size_t>(0U, 0U, 0U))->is_explicit());
-	EXPECT_FALSE(storage->get_chunk(make_vec<size_t>(1U, 1U, 0U))->is_explicit());
-	EXPECT_FALSE(storage->get_chunk(make_vec<size_t>(2U, 1U, 0U))->is_explicit());
-
-	{
-		BRepBuilderAPI_MakePolygon mp(gp_Pnt(3.2, 3.2, 1.0), gp_Pnt(6.39, 3.2, 1.0), gp_Pnt(6.39, 6.39, 1.0), gp_Pnt(3.2, 6.39, 1.0), true);
-		BRepBuilderAPI_MakeFace mf(mp.Wire());
-		TopoDS_Face face = mf.Face();
-
-		auto vox = voxelizer(face, storage);
-		vox.Convert();
-	}
-
-	EXPECT_TRUE((storage->num_chunks() == vec_n<3>(4U, 4U, 1U)).all());
-	EXPECT_TRUE(storage->get_chunk(make_vec<size_t>(0U, 0U, 0U))->is_explicit());
-	EXPECT_FALSE(storage->get_chunk(make_vec<size_t>(1U, 1U, 0U))->is_explicit());
-
-	std::ostringstream ss;
-	storage->get_chunk(make_vec<size_t>(1U, 1U, 0U))->write(file_part_primitives, ss);
-	EXPECT_EQ(ss.str(), "Z=0,Z=5,Z=10");
-
-	ss.str("");
-	EXPECT_FALSE(storage->get_chunk(make_vec<size_t>(2U, 1U, 0U))->is_explicit());
-	storage->get_chunk(make_vec<size_t>(2U, 1U, 0U))->write(file_part_primitives, ss);
-	EXPECT_EQ(ss.str(), "Z=0,Z=5");
-
-	voxel_writer writer2;
-	writer2.SetVoxels(storage);
-	writer2.Write("test_voxelizer.vox");
+TEST(Voxelizer, TriangulatedFace) {
+    chunked_voxel_storage storage(0, 0, 0, 1, 16, 16, 8, 4);
+    BRepBuilderAPI_MakePolygon polygon(gp_Pnt(2, 2, 2), gp_Pnt(10, 2, 2), gp_Pnt(2, 10, 4), true);
+    TopoDS_Face face = BRepBuilderAPI_MakeFace(polygon.Wire()).Face();
+    BRepMesh_IncrementalMesh mesh(face, 0.1);
+    voxelizer<chunked_voxel_storage>(face, &storage, false, false).Convert();
+    EXPECT_GT(storage.count(), 0);
+    EXPECT_TRUE(storage.Get(make_vec<size_t>(3, 3, 2)));
+    EXPECT_FALSE(storage.Get(make_vec<size_t>(14, 14, 7)));
 }

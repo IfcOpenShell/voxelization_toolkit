@@ -48,6 +48,25 @@ conda install -c conda-forge ifcopenshell=v0.7.0
 conda install -c ifcopenshell voxelization_toolkit
 ```
 
+## Building and execution
+
+Provide dependency prefixes and a CPU-only RAJA 2026.07 installation. The host
+uses C++17; its private RAJA executor uses C++20. On Windows use the dynamic MSVC CRT.
+
+```sh
+cmake -S . -B build/native -DCMAKE_PREFIX_PATH=/path/to/sdk -DRAJA_DIR=/path/to/raja-cpu/lib/cmake/raja
+cmake --build build/native --config Release
+ctest --test-dir build/native -C Release --output-on-failure
+cmake --install build/native --config Release --prefix build/install
+```
+
+The default is the existing CPU voxelizer; select RAJA CPU with `--voxelizer two_pass`,
+or CUDA with `--voxelizer two_pass --backend cuda --device 0`.
+
+Build `plugins/cuda` separately against CUDA-enabled RAJA and install the plugin
+beside the core library; `VOXEL_BACKEND_PATH` overrides that directory. CPU needs no CUDA.
+Enable `ENABLE_PYTHON_WRAPPER` for Python bindings.
+
 ## Quick tutorial
 
 0. Perform the installation steps above
@@ -395,6 +414,21 @@ c|Y|real
 d|Y|real
 
 
+### hierarchical_traversal()
+
+Refines a coarse surface barrier around its exterior boundary, using the original
+geometry and seeds in empty cells inside the grid. `factor` is at least 2 (default 2);
+`levels` defaults to 1, with zero returning coarse traversal.
+
+```text
+fine = hierarchical_traversal(coarse, surfaces=surfaces, seed=seed, factor=2, levels=2)
+```
+
+The result is the finest exterior mask: one means reachable exterior, while zero
+within allocated chunks means unreached or surface. For refined results, null chunks
+are unclassified; complement only the allocated domain. Refinement cannot recover openings missed
+by the coarse grid.
+
 ### intersect()
 
 Returns the intersection of `a` and `b`.
@@ -698,6 +732,9 @@ input|Y|voxels
 ### voxelize()
 
 Voxelizes the geometry obtained from an IFC input file. Use `method='volume'` to have individual element interiors filled (computationally more complex).
+
+For adaptive exterior classification and refinement, see
+[`hierarchical_traversal`](#hierarchical_traversal).
 
 name|required|type
 ---|---|---

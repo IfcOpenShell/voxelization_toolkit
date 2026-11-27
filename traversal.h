@@ -94,8 +94,8 @@ struct queue_type<26> {
 template <int CONNECTEDNESS = 6, typename DofT = DOF_XYZ, typename PostT = POST_CHECK_ALWAYS>
 class visitor {
 private:
-	regular_voxel_storage* storage_;
-	regular_voxel_storage* visited_;
+	chunked_voxel_storage* storage_;
+	chunked_voxel_storage* visited_;
 	std::array<vec_n<3, size_t>, 2> bounds_;
 	vec_n<3, size_t> extents_;
 	multi_dim_array<int, 3> chunks_;
@@ -139,18 +139,18 @@ private:
 
 	void set_visited_chunk_(const vec_n<3, size_t>& pos) {
 		// std::cerr << " visited chunk " << pos.format() << std::endl;
-		((chunked_voxel_storage<bit_t>*)visited_)->create_constant(pos, 1);
+		(visited_)->create_constant(pos, 1);
 	}
 	
-	void init_(regular_voxel_storage* storage) {
+	void init_(chunked_voxel_storage* storage) {
 		storage_ = storage;
-		visited_ = (regular_voxel_storage*) storage->empty_copy();
+		visited_ = storage->empty_copy();
 		bounds_ = storage->bounds();
 		extents_ = storage->extents();
 		is_chunked_ = false;
 
-		abstract_chunked_voxel_storage* cvs;
-		if ((cvs = dynamic_cast<abstract_chunked_voxel_storage*>(storage))) {
+		chunked_voxel_storage* cvs;
+		if ((cvs = storage)) {
 			is_chunked_ = true;
 			chunk_size_ = cvs->chunk_size();
 			auto n = storage_->extents().ceil_div(cvs->chunk_size());
@@ -370,7 +370,7 @@ public:
 	explicit visitor(const PostT& p) : post_condition_(p), visited_(nullptr) {}
 
 	template <typename Fn>
-	void operator()(Fn fn, regular_voxel_storage* storage, const vec_n<3, size_t>& seed) {
+	void operator()(Fn fn, chunked_voxel_storage* storage, const vec_n<3, size_t>& seed) {
 		init_(storage);
 		went_out_of_bounds = false;
 
@@ -386,7 +386,7 @@ public:
 	}
 
 	template <typename Fn>
-	void operator()(Fn fn, regular_voxel_storage* storage, regular_voxel_storage* seed) {
+	void operator()(Fn fn, chunked_voxel_storage* storage, chunked_voxel_storage* seed) {
 		init_(storage);
 		went_out_of_bounds = false;
 		
@@ -425,7 +425,7 @@ public:
 		}
 	}
 
-	regular_voxel_storage* get_visited() const {
+	chunked_voxel_storage* get_visited() const {
 		return visited_;
 	}
 	
@@ -440,7 +440,7 @@ public:
 
 class query_leftmost {
 public:
-	vec_n<3, size_t> operator()(regular_voxel_storage* storage) const {
+	vec_n<3, size_t> operator()(chunked_voxel_storage* storage) const {
 		size_t i0, i1, j0, j1, k0, k1;
 		storage->bounds()[0].tie(i0, j0, k0);
 		storage->bounds()[1].tie(i1, j1, k1);
@@ -462,16 +462,16 @@ class keep_outmost : public post_process {
 public:
 	static const bool UNION_INPUT = false;
 
-	regular_voxel_storage * operator()(regular_voxel_storage* storage) {
+	chunked_voxel_storage * operator()(chunked_voxel_storage* storage) {
 		visitor<> v;
 		auto seed = query_leftmost()(storage);
-		regular_voxel_storage* output = (regular_voxel_storage*)storage->empty_copy();
+		chunked_voxel_storage* output = storage->empty_copy();
 		size_t processed = 0;
 		v([this, output, &processed, &v](const tagged_index& pos) {
 			if (pos.which == tagged_index::VOXEL) {
 				output->Set(pos.pos);
 			} else {
-				((abstract_chunked_voxel_storage*)output)->create_constant(pos.pos, 1U);
+				(output)->create_constant(pos.pos, 1U);
 			}
 			processed++;
 			progress(static_cast<float>(processed) / (processed + v.queue.size()));
@@ -485,12 +485,12 @@ public:
 
 namespace {
 	template <typename Fn>
-	void connected_components(regular_voxel_storage* storage, Fn fn) {
-		auto storage_copy = (regular_voxel_storage*) storage->copy();
+	void connected_components(chunked_voxel_storage* storage, Fn fn) {
+		auto storage_copy = storage->copy();
 		while (storage_copy->count() > 0) {
 			auto seed = query_leftmost()(storage_copy);
 			
-			regular_voxel_storage* output = (regular_voxel_storage*)storage_copy->empty_copy();
+			chunked_voxel_storage* output = storage_copy->empty_copy();
 
 			// largest possible type at the moment
 			uint32_t val;
@@ -506,7 +506,7 @@ namespace {
 						output->Set(pos.pos, &val);
 					}
 				} else {
-					((abstract_chunked_voxel_storage*)output)->create_constant(pos.pos, 1U);
+					(output)->create_constant(pos.pos, 1U);
 				}
 			}, storage_copy, seed);
 
@@ -525,17 +525,17 @@ class traversal_voxel_filler : public post_process {
 public:
 	static const bool UNION_INPUT = false;
 	
-	regular_voxel_storage* output;
+	chunked_voxel_storage* output;
 	bool start_outside;
 	bool invert;
 	bool subtract_input;
 
 	traversal_voxel_filler() : output(nullptr), start_outside(false), invert(true), subtract_input(true) {}
 
-	regular_voxel_storage* operator()(regular_voxel_storage* storage) {
+	chunked_voxel_storage* operator()(chunked_voxel_storage* storage) {
 		if (storage->count() == 0) {
 			// Don't attempt to fill empty surface
-			return (regular_voxel_storage*) storage->copy();
+			return storage->copy();
 		}
 
 		if (start_outside && (storage->bounds()[0] == make_vec<size_t>(0, 0, 0)).all()) {
@@ -557,7 +557,7 @@ public:
 		}
 
 		if (output == nullptr) {
-			output = (regular_voxel_storage*)storage->empty_copy();
+			output = storage->empty_copy();
 		}
 
 		size_t processed = 0;
@@ -566,8 +566,8 @@ public:
 				this->output->Set(pos.pos);
 				processed++;
 			} else {
-				((abstract_chunked_voxel_storage*)output)->create_constant(pos.pos, 1U);
-				const auto cs = ((abstract_chunked_voxel_storage*)output)->chunk_size();
+				(output)->create_constant(pos.pos, 1U);
+				const auto cs = (output)->chunk_size();
 				processed += cs * cs * cs;
 			}
 			
@@ -582,7 +582,7 @@ public:
 		if (v.went_out_of_bounds && invert) {
 			// Invert if we detect we detect left storage bounds
 
-			regular_voxel_storage* inverted = (regular_voxel_storage*) output->inverted();
+			chunked_voxel_storage* inverted = output->inverted();
 			
 			if (subtract_input) {
 				// Subtract original to detect if we have an empty volume
@@ -609,12 +609,12 @@ class traversal_voxel_filler_separate_components : public post_process {
 public:
 	static const bool UNION_INPUT = false;
 
-	regular_voxel_storage * operator()(regular_voxel_storage* storage) {
+	chunked_voxel_storage * operator()(chunked_voxel_storage* storage) {
 		traversal_voxel_filler filler;
 		// Same output is re-used to remove the need for boolean union
-		filler.output = (regular_voxel_storage*) storage->empty_copy();
+		filler.output = storage->empty_copy();
 
-		connected_components(storage, [&filler](regular_voxel_storage* c) {
+		connected_components(storage, [&filler](chunked_voxel_storage* c) {
 			filler(c);
 		});
 
@@ -626,7 +626,7 @@ class traversal_voxel_filler_inverse : public post_process {
 public:
 	static const bool UNION_INPUT = false;
 
-	regular_voxel_storage * operator()(regular_voxel_storage* storage) {
+	chunked_voxel_storage * operator()(chunked_voxel_storage* storage) {
 		traversal_voxel_filler filler;
 		filler.start_outside = true;
 		// @todo why were these set to none?
@@ -640,7 +640,7 @@ class traversal_voxel_filler_inverse_with_input : public post_process {
 public:
 	static const bool UNION_INPUT = false;
 
-	regular_voxel_storage * operator()(regular_voxel_storage* storage) {
+	chunked_voxel_storage * operator()(chunked_voxel_storage* storage) {
 		traversal_voxel_filler filler;
 		filler.start_outside = true;
 		filler.subtract_input = false;
@@ -654,7 +654,7 @@ class traversal_voxel_filler_inverted : public post_process {
 public:
 	static const bool UNION_INPUT = false;
 
-	regular_voxel_storage * operator()(regular_voxel_storage* storage) {
+	chunked_voxel_storage * operator()(chunked_voxel_storage* storage) {
 		traversal_voxel_filler filler;
 		filler.start_outside = true;
 		filler.invert = false;

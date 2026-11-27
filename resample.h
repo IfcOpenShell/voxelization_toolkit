@@ -42,15 +42,15 @@ public:
 		: factor_(factor)
 	{}
 
-	regular_voxel_storage* operator()(regular_voxel_storage* storage) {
-		chunked_voxel_storage<bit_t>* input = (chunked_voxel_storage<bit_t>*) storage;
+	chunked_voxel_storage* operator()(chunked_voxel_storage* storage) {
+		chunked_voxel_storage* input = storage;
 
 		// left is floored
 		auto left = multiply_or_divide(input->grid_offset(), factor_, false);
 		// right is ceiled
 		auto right = multiply_or_divide((input->grid_offset() + input->num_chunks().as<long>()), factor_, true);
 
-		chunked_voxel_storage<bit_t>* result = new chunked_voxel_storage<bit_t>(
+		chunked_voxel_storage* result = new chunked_voxel_storage(
 			left,
 			multiply_or_divide(input->voxel_size(), -factor_, false),
 			input->chunk_size(),
@@ -84,12 +84,14 @@ public:
 							END_LOOP;
 						}						
 					} else {
-						auto cv = (continuous_voxel_storage<bit_t>*) c;
-						for (auto& v : (*cv)) {
+						auto chunk_bounds = c->bounds();
+						BEGIN_LOOP_I2(chunk_bounds[0], chunk_bounds[1])
+							const auto v = ijk;
+							if (!c->Get(v)) continue;
 							BEGIN_LOOP_ZERO_2(block)
 								result->Set((v + chunk_idx * input->chunk_size()) * ((size_t)factor_) + ijk);
 							END_LOOP;
-						}
+						END_LOOP;
 					}
 				}
 			END_LOOP;

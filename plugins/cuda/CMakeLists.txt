@@ -1,0 +1,30 @@
+cmake_minimum_required(VERSION 3.24)
+project(voxel_cuda_plugin LANGUAGES CXX)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_CUDA_ARCHITECTURES native CACHE STRING "Build for the local CUDA device")
+set(CMAKE_CUDA_HOST_COMPILER "${CMAKE_CXX_COMPILER}" CACHE FILEPATH "CUDA host compiler")
+find_package(RAJA 2026.07 CONFIG REQUIRED)
+enable_language(CUDA)
+add_library(voxel_backend_cuda MODULE executor.cu plugin.cpp)
+target_include_directories(voxel_backend_cuda PRIVATE ../..)
+target_compile_definitions(voxel_backend_cuda PRIVATE VOXEL_CUDA_PLUGIN)
+target_link_libraries(voxel_backend_cuda PRIVATE RAJA)
+if(UNIX AND NOT APPLE)
+    # A CUDA-enabled Camp/RAJA must not interpose the CPU core's implementation.
+    target_link_options(voxel_backend_cuda PRIVATE "LINKER:--exclude-libs,ALL")
+endif()
+set_target_properties(voxel_backend_cuda PROPERTIES CXX_STANDARD 17 CUDA_STANDARD 20
+    CUDA_STANDARD_REQUIRED ON CXX_VISIBILITY_PRESET hidden CUDA_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON)
+target_compile_options(voxel_backend_cuda PRIVATE
+    $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda;--expt-relaxed-constexpr;--fmad=false>)
+if(MSVC)
+    target_compile_options(voxel_backend_cuda PRIVATE
+        $<$<COMPILE_LANGUAGE:CUDA>:-allow-unsupported-compiler;-Xcompiler=/Zc:preprocessor;-Xcompiler=/permissive->)
+endif()
+if(WIN32)
+    set(plugin_destination bin)
+else()
+    set(plugin_destination lib)
+endif()
+install(TARGETS voxel_backend_cuda LIBRARY DESTINATION ${plugin_destination} RUNTIME DESTINATION ${plugin_destination})

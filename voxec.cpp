@@ -12,66 +12,67 @@ voxel_operation_map::map_t& voxel_operation_map::map() {
 	static bool initialized = false;
 	if (!initialized) {
 #ifdef WITH_IFC
-		m.insert(std::make_pair(std::string("parse"), &instantiate<op_parse_ifc_file>));
-		m.insert(std::make_pair(std::string("create_geometry"), &instantiate<op_create_geometry>));
+		m.insert(std::make_pair(std::string("parse"), &instantiate<op_parse_ifc_file<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("create_geometry"), &instantiate<op_create_geometry<chunked_voxel_storage>>));
 #endif
-		m.insert(std::make_pair(std::string("voxelize"), &instantiate<op_voxelize>));
-		// m.insert(std::make_pair(std::string("voxelize_ids"), &instantiate<op_voxelize_ids>));
-		m.insert(std::make_pair(std::string("fill_gaps"), &instantiate<op_fill_gaps>));
-		m.insert(std::make_pair(std::string("offset"), &instantiate<op_offset>));
-		m.insert(std::make_pair(std::string("offset_xy"), &instantiate<op_offset_xy>));
-		m.insert(std::make_pair(std::string("outmost"), &instantiate<op_outmost>));
-		m.insert(std::make_pair(std::string("count"), &instantiate<op_count>));
-		m.insert(std::make_pair(std::string("volume"), &instantiate<op_volume>));
-		m.insert(std::make_pair(std::string("volume2"), &instantiate<op_volume_2>));
-		m.insert(std::make_pair(std::string("exterior"), &instantiate<op_volume_inverted>));
-		m.insert(std::make_pair(std::string("invert"), &instantiate<op_invert>));
-		m.insert(std::make_pair(std::string("copy"), &instantiate<op_copy>));
-		m.insert(std::make_pair(std::string("fill_volume"), &instantiate<op_fill_volume>));
-		m.insert(std::make_pair(std::string("union"), &instantiate<op_union>));
-		m.insert(std::make_pair(std::string("subtract"), &instantiate<op_subtract>));
-		m.insert(std::make_pair(std::string("intersect"), &instantiate<op_intersect>));
-		m.insert(std::make_pair(std::string("shift"), &instantiate<op_shift>)); 
-		m.insert(std::make_pair(std::string("sweep"), &instantiate<op_sweep>));
-		m.insert(std::make_pair(std::string("traverse"), &instantiate<op_traverse>));
-		m.insert(std::make_pair(std::string("constant_like"), &instantiate<op_constant_like>));
-		m.insert(std::make_pair(std::string("resample"), &instantiate<op_resample>));
-		m.insert(std::make_pair(std::string("collapse"), &instantiate<op_collapse>));
-		m.insert(std::make_pair(std::string("collapse_count"), &instantiate<op_collapse_count>));
-		m.insert(std::make_pair(std::string("print_components"), &instantiate<op_print_components>));
-		m.insert(std::make_pair(std::string("count_components"), &instantiate<op_count_components>));
-		m.insert(std::make_pair(std::string("print_values"), &instantiate<op_print_values>));
-		m.insert(std::make_pair(std::string("describe_components"), &instantiate<op_describe_components>));
-		m.insert(std::make_pair(std::string("describe_group_by"), &instantiate<op_describe_group_by>));
-		m.insert(std::make_pair(std::string("keep_components"), &instantiate<op_keep_components>));
-		m.insert(std::make_pair(std::string("dump_surfaces"), &instantiate<op_dump_surfaces>));
-		m.insert(std::make_pair(std::string("json_stats"), &instantiate<op_json_stats>));
-		m.insert(std::make_pair(std::string("greater_than"), &instantiate<op_greater>));
-		m.insert(std::make_pair(std::string("less_than"), &instantiate<op_less>));
+		m.insert(std::make_pair(std::string("voxelize"), &instantiate<op_voxelize<chunked_voxel_storage>>));
+		// m.insert(std::make_pair(std::string("voxelize_ids"), &instantiate<op_voxelize_ids<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("fill_gaps"), &instantiate<op_fill_gaps<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("offset"), &instantiate<op_offset<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("offset_xy"), &instantiate<op_offset_xy<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("outmost"), &instantiate<op_outmost<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("count"), &instantiate<op_count<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("volume"), &instantiate<op_volume<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("volume2"), &instantiate<op_volume_2<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("exterior"), &instantiate<op_volume_inverted<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("invert"), &instantiate<op_invert<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("copy"), &instantiate<op_copy<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("fill_volume"), &instantiate<op_fill_volume<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("union"), &instantiate<op_union<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("subtract"), &instantiate<op_subtract<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("intersect"), &instantiate<op_intersect<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("shift"), &instantiate<op_shift<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("sweep"), &instantiate<op_sweep<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("traverse"), &instantiate<op_traverse<chunked_voxel_storage>>));
+        m.insert(std::make_pair(std::string("hierarchical_traversal"), &instantiate<op_hierarchical_traversal<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("constant_like"), &instantiate<op_constant_like<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("resample"), &instantiate<op_resample<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("collapse"), &instantiate<op_collapse<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("collapse_count"), &instantiate<op_collapse_count<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("print_components"), &instantiate<op_print_components<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("count_components"), &instantiate<op_count_components<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("print_values"), &instantiate<op_print_values<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("describe_components"), &instantiate<op_describe_components<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("describe_group_by"), &instantiate<op_describe_group_by<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("keep_components"), &instantiate<op_keep_components<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("dump_surfaces"), &instantiate<op_dump_surfaces<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("json_stats"), &instantiate<op_json_stats<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("greater_than"), &instantiate<op_greater<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("less_than"), &instantiate<op_less<chunked_voxel_storage>>));
 #ifdef WITH_IFC
-		m.insert(std::make_pair(std::string("export_ifc"), &instantiate<op_export_ifc>));
-		m.insert(std::make_pair(std::string("export_json"), &instantiate<op_export_elements>));
-		m.insert(std::make_pair(std::string("filter_attributes"), &instantiate<op_create_attr_filter>));
-		m.insert(std::make_pair(std::string("filter_properties"), &instantiate<op_create_prop_filter>));
+		m.insert(std::make_pair(std::string("export_ifc"), &instantiate<op_export_ifc<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("export_json"), &instantiate<op_export_elements<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("filter_attributes"), &instantiate<op_create_attr_filter<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("filter_properties"), &instantiate<op_create_prop_filter<chunked_voxel_storage>>));
 #endif
-		m.insert(std::make_pair(std::string("zeros"), &instantiate<op_zeros>));
+		m.insert(std::make_pair(std::string("zeros"), &instantiate<op_zeros<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("plane"), &instantiate<op_plane<>>));
 		m.insert(std::make_pair(std::string("halfspace"), &instantiate<op_plane<1>>));
-		m.insert(std::make_pair(std::string("mesh"), &instantiate<op_mesh>));
+		m.insert(std::make_pair(std::string("mesh"), &instantiate<op_mesh<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("export_csv"), &instantiate<op_export_csv<>>));
 		m.insert(std::make_pair(std::string("export_point_cloud"), &instantiate<op_export_csv<1>>));
 		m.insert(std::make_pair(std::string("local_sweep"), &instantiate<op_local_sweep<0>>));
 		m.insert(std::make_pair(std::string("local_move"), &instantiate<op_local_sweep<1>>));
-		m.insert(std::make_pair(std::string("repeat_slice"), &instantiate<op_repeat_slice>));
-		m.insert(std::make_pair(std::string("component_foreach"), &instantiate<op_component_foreach>));
-		m.insert(std::make_pair(std::string("normal_estimate"), &instantiate<op_normal_estimate>));
-		m.insert(std::make_pair(std::string("dimensionality_estimate"), &instantiate<op_dimensionality_estimate>));
-		m.insert(std::make_pair(std::string("segment"), &instantiate<op_segment>));
-		m.insert(std::make_pair(std::string("keep_neighbours"), &instantiate<op_keep_neighbours>));
-		m.insert(std::make_pair(std::string("count_neighbours"), &instantiate<op_count_neighbours>));
-		m.insert(std::make_pair(std::string("free"), &instantiate<op_free>));
-		m.insert(std::make_pair(std::string("assert"), &instantiate<op_assert>));
-		m.insert(std::make_pair(std::string("set"), &instantiate<op_set>));
+		m.insert(std::make_pair(std::string("repeat_slice"), &instantiate<op_repeat_slice<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("component_foreach"), &instantiate<op_component_foreach<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("normal_estimate"), &instantiate<op_normal_estimate<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("dimensionality_estimate"), &instantiate<op_dimensionality_estimate<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("segment"), &instantiate<op_segment<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("keep_neighbours"), &instantiate<op_keep_neighbours<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("count_neighbours"), &instantiate<op_count_neighbours<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("free"), &instantiate<op_free<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("assert"), &instantiate<op_assert<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("set"), &instantiate<op_set<chunked_voxel_storage>>));
 
 		initialized = true;
 	}
@@ -176,7 +177,7 @@ public:
 
 	void operator()(geometry_collection_t* const v) { }
 
-	void operator()(abstract_voxel_storage* const v) { }
+	void operator()(chunked_voxel_storage* const v) { }
 };
 
 template <typename T, typename U, typename Ts, typename Us>
@@ -249,7 +250,7 @@ void execute_statements(scope_map& context, const std::map<std::string, function
 
 	long HAS_VOXELS = boost::mpl::distance<
 		boost::mpl::begin<symbol_value::types>::type,
-		boost::mpl::find<symbol_value::types, abstract_voxel_storage*>::type
+		boost::mpl::find<symbol_value::types, chunked_voxel_storage*>::type
 	>::type::value;
 
 	for (auto it = statements.begin(); it != statements.end(); ++it) {
@@ -297,7 +298,7 @@ void execute_statements(scope_map& context, const std::map<std::string, function
 		}	
 
 		if (context[st.assignee()].which() == HAS_VOXELS) {
-			auto voxels = boost::get<abstract_voxel_storage*>(context[st.assignee()]);
+			auto voxels = boost::get<chunked_voxel_storage*>(context[st.assignee()]);
 			
 			if (!no_vox) {
 				voxel_writer w;
@@ -306,7 +307,7 @@ void execute_statements(scope_map& context, const std::map<std::string, function
 			}
 
 			if (with_pointcloud) {
-				export_csv_or_obj(1, (regular_voxel_storage*)voxels, st.assignee() + ".obj");
+				export_csv_or_obj(1, voxels, st.assignee() + ".obj");
 			}
 
 			/*
@@ -314,11 +315,11 @@ void execute_statements(scope_map& context, const std::map<std::string, function
 			if (with_mesh && is_last) {
 				std::string ofn = boost::lexical_cast<std::string>(n) + ".obj";
 				std::ofstream ofs(ofn.c_str());
-				((regular_voxel_storage*)voxels)->obj_export(ofs);
+				(voxels)->obj_export(ofs);
 			}
 			*/
 
-			if (dynamic_cast<abstract_chunked_voxel_storage*>(voxels)) {
+			if (voxels) {
 				json_logger::message(json_logger::LOG_NOTICE, "storing {value} in {variable}", {
 					{"variable", {{"name", st.assignee()}}},
 					{"value", dump_info(voxels)},
@@ -350,8 +351,13 @@ void execute_statements(scope_map& context, const std::map<std::string, function
 	}
 }
 
-scope_map run(const std::vector<statement_or_function_def>& statements_and_functions, double size, size_t threads, size_t chunk_size, bool with_mesh, bool with_progress_on_cout, bool no_vox, bool with_pointcloud) {
+scope_map run(const std::vector<statement_or_function_def>& statements_and_functions, double size, size_t threads, size_t chunk_size, bool with_mesh, bool with_progress_on_cout, bool no_vox, bool with_pointcloud, const std::string& voxelizer, const std::string& backend, int device) {
 	scope_map context;
+    const auto selected = select_voxelizer(voxelizer, backend, device);
+    if (selected.algorithm == voxelizer_algorithm::two_pass) require_triangle_voxelizer(selected.backend);
+    context["VOXELIZER"] = function_arg_value_type(voxelizer);
+    context["VOXEL_BACKEND"] = function_arg_value_type(backend);
+    context["VOXEL_DEVICE"] = device;
 
 	std::unique_ptr<progress_bar> pb;
 	std::unique_ptr<application_progress> ap;

@@ -4,7 +4,7 @@
 #include "../voxec.h"
 
 #include <gtest/gtest.h>
-#include <boost/filesystem.hpp>
+#include <filesystem>
 
 #ifdef WIN32
 #define DIRSEP "\\"
@@ -36,7 +36,7 @@ TEST(Filters, PropertyFilter) {
 
 	ASSERT_EQ(std::distance(f, first), size);
 
-	boost::filesystem::current_path(boost::filesystem::path("..") / "tests" / "fixtures");
+	std::filesystem::current_path(std::filesystem::path("..") / "tests" / "fixtures");
 
 	// 0.5 sufficiently large to merge items
 	auto scp = run(tree, 0.5, 1);

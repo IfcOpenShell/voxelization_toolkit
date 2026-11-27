@@ -8,7 +8,7 @@
 
 class voxel_writer {
 private:
-	abstract_voxel_storage* voxels_;
+	chunked_voxel_storage* voxels_;
 
 	std::ofstream& assert_good_(const std::string& fn, std::ofstream& fs) {
 		if (!fs.good()) {
@@ -18,7 +18,7 @@ private:
 	}
 
 public:
-	void SetVoxels(abstract_voxel_storage* voxels) {
+	void SetVoxels(chunked_voxel_storage* voxels) {
 		voxels_ = voxels;
 	}
 

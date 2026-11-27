@@ -6,19 +6,19 @@
 #if 0
 class volume_filler {
 private:
-	regular_voxel_storage * storage_;
+	chunked_voxel_storage * storage_;
 	bool* filled_chunks_;
 	vec_n<3, size_t> num_chunks_;
 	const std::array<vec_n<3, size_t>, 2>& extents_;
 	
 public:
-	volume_filler(regular_voxel_storage* storage)
+	volume_filler(chunked_voxel_storage* storage)
 		: storage_(storage)
 		, filled_chunks_(nullptr)
 		, extents_(storage->bounds())
 	{
-		chunked_voxel_storage<bit_t>* cvs;
-		if ((cvs = dynamic_cast<chunked_voxel_storage<bit_t>*>(storage))) {
+		chunked_voxel_storage* cvs;
+		if ((cvs = storage)) {
 			num_chunks_ = storage_->extents().ceil_div(cvs->chunk_size());
 			size_t n = num_chunks_.get<0>() * num_chunks_.get<1>() * num_chunks_.get<2>();
 			filled_chunks_ = new bool[n] {false};
@@ -36,8 +36,8 @@ public:
 	void fill() {
 		std::vector<vec_n<3, size_t>> constant_blocks_to_create;
 
-		chunked_voxel_storage<bit_t>* cvs;
-		if ((cvs = dynamic_cast<chunked_voxel_storage<bit_t>*>(storage_))) {
+		chunked_voxel_storage* cvs;
+		if ((cvs = storage_)) {
 			auto cs = cvs->empty_chunks();
 			for (auto& c : cs) {
 				std::array< vec_n<3, size_t>, 2 > cext;

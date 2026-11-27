@@ -4,37 +4,12 @@
 #include "storage.h"
 #include "edge_detect.h"
 
-typedef bool(abstract_voxel_storage::*voxel_getter_t)(const vec_n<3, size_t>&) const;
-typedef void(abstract_voxel_storage::*voxel_setter_t)(const vec_n<3, size_t>&);
-
-namespace {
-
-	void specialize_getter_(chunked_voxel_storage<bit_t>* t, voxel_getter_t& getter_, voxel_setter_t& setter_) {
-		if (!t) {
-			return;
-		}
-		getter_ = static_cast<voxel_getter_t>(&chunked_voxel_storage<bit_t>::Get);
-		setter_ = static_cast<voxel_setter_t>(&chunked_voxel_storage<bit_t>::Set);
-	}
-
-	void specialize_getter_(abstract_voxel_storage* t, voxel_getter_t& getter_, voxel_setter_t& setter_) {
-		if (!t) {
-			return;
-		}
-		getter_ = &abstract_voxel_storage::Get;
-		setter_ = &abstract_voxel_storage::Set;
-	}
-
-}
-
 class fill_gaps : public post_process {
 private:
-	regular_voxel_storage * storage_;
-	regular_voxel_storage * output_;
+	chunked_voxel_storage * storage_;
+	chunked_voxel_storage * output_;
 	std::array<vec_n<3, size_t>, 2> extents_;
 
-	bool(abstract_voxel_storage::*getter_)(const vec_n<3, size_t>&) const;
-	void(abstract_voxel_storage::*setter_)(const vec_n<3, size_t>&);
 
 	bool get_(const vec_n<3, size_t>& pos) {
 		if ((pos < extents_[0]).any()) {
@@ -45,30 +20,21 @@ private:
 			return false;
 		}
 
-		return (storage_->*getter_)(pos);
+		return storage_->Get(pos);
 	}
 
 
-	void init_(regular_voxel_storage* storage) {
+	void init_(chunked_voxel_storage* storage) {
 		storage_ = storage;
-		output_ = (regular_voxel_storage*)storage_->empty_copy();
+		output_ = storage_->empty_copy();
 		extents_ = storage->original_bounds();
-		getter_ = nullptr;
-		setter_ = nullptr;
 		
-		// nah this is likely not going to make a difference
-		specialize_getter_(storage_, getter_, setter_);
-		specialize_getter_(dynamic_cast<chunked_voxel_storage<bit_t>*>(storage_), getter_, setter_);
-		if (dynamic_cast<voxel_region*>(storage_)) {
-			storage_ = dynamic_cast<voxel_region*>(storage_)->base();
-			specialize_getter_(dynamic_cast<chunked_voxel_storage<bit_t>*>(storage_), getter_, setter_);
-		}
 	}
 
 public:
 	static const bool UNION_INPUT = true;
 
-	regular_voxel_storage* operator()(regular_voxel_storage* storage) {
+	chunked_voxel_storage* operator()(chunked_voxel_storage* storage) {
 		init_(storage);
 
 		size_t i0, i1, j0, j1, k0, k1;
@@ -110,7 +76,7 @@ public:
 					}
 
 					if (opposing_set) {
-						(output_->*setter_)(ijk.as<size_t>());
+						output_->Set(ijk.as<size_t>());
 					}
 				}
 			}

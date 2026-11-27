@@ -5,11 +5,11 @@
 
 class shift {
 public:
-	abstract_voxel_storage* until = nullptr;
+	chunked_voxel_storage* until = nullptr;
 	boost::optional<int> max_depth;
 
-	regular_voxel_storage* operator()(abstract_voxel_storage* storage, int dx, int dy, int dz) {
-		regular_voxel_storage* shifted = (regular_voxel_storage*)storage->empty_copy();
+	chunked_voxel_storage* operator()(chunked_voxel_storage* storage, int dx, int dy, int dz) {
+		chunked_voxel_storage* shifted = storage->empty_copy();
 		auto bounds = storage->bounds();
 
 		auto extents = shifted->extents().as<long>();

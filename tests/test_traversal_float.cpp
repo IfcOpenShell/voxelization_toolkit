@@ -6,7 +6,7 @@
 #include <gtest/gtest.h>
 
 TEST(Traversal, Float) {
-	auto storage = new chunked_voxel_storage<bit_t>(0., 0., 0., 0.1, 10, 10, 10, 10);
+	auto storage = new chunked_voxel_storage(0., 0., 0., 0.1, 10, 10, 10, 10);
 
 	for (int i = 2; i < 7; ++i) {
 		for (int j = 2; j < 7; ++j) {
@@ -16,7 +16,7 @@ TEST(Traversal, Float) {
 		}
 	}
 
-	auto seed = (regular_voxel_storage*)storage->empty_copy();
+	auto seed = storage->empty_copy();
 
 	for (int i = 4; i < 5; ++i) {
 		for (int j = 4; j < 5; ++j) {
@@ -37,7 +37,7 @@ TEST(Traversal, Float) {
 }
 
 TEST(Traversal, Float2) {
-	auto storage = new chunked_voxel_storage<bit_t>(0., 0., 0., 0.1, 10, 10, 10, 10);
+	auto storage = new chunked_voxel_storage(0., 0., 0., 0.1, 10, 10, 10, 10);
 
 	for (int i = 2; i < 7; ++i) {
 		for (int j = 2; j < 7; ++j) {
@@ -47,7 +47,7 @@ TEST(Traversal, Float2) {
 		}
 	}
 
-	auto seed = (regular_voxel_storage*)storage->empty_copy();
+	auto seed = storage->empty_copy();
 
 	for (int i = 3; i < 6; ++i) {
 		for (int j = 4; j < 5; ++j) {

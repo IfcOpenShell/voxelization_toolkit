@@ -1,284 +1,16 @@
 #ifndef VOXEL_STORAGE_H
 #define VOXEL_STORAGE_H
 
-#include "util.h"
-#include "dim3.h"
-#include "factory.h"
+#include "voxel_chunk.h"
 
-#include <set>
-#include <cmath>
-#include <array>
-#include <tuple>
-#include <vector>
-#include <bitset>
-#include <limits>
-#include <cstring>
-#include <fstream>
-#include <iostream>
-
-#define BEGIN_LOOP(i0, i1, j0, j1, k0, k1) {\
-	vec_n<3, typename std::remove_reference<decltype(i0)>::type> ijk;\
-	for (ijk.get(0) = i0; ijk.get(0) < i1; ++ijk.get(0)) {\
-		for (ijk.get(1) = j0; ijk.get(1) < j1; ++ijk.get(1)) {\
-			for (ijk.get(2) = k0; ijk.get(2) < k1; ++ijk.get(2)) {
-
-#define BEGIN_LOOP_I(i0, i1, j0, j1, k0, k1) {\
-	vec_n<3, typename std::remove_reference<decltype(i0)>::type> ijk;\
-	for (ijk.get(0) = i0; ijk.get(0) <= i1; ++ijk.get(0)) {\
-		for (ijk.get(1) = j0; ijk.get(1) <= j1; ++ijk.get(1)) {\
-			for (ijk.get(2) = k0; ijk.get(2) <= k1; ++ijk.get(2)) {
-
-#define BEGIN_LOOP2(v0, v1) BEGIN_LOOP(v0.template get<0>(), v1.template get<0>(), v0.template get<1>(), v1.template get<1>(), v0.template get<2>(), v1.template get<2>())
-
-#define BEGIN_LOOP_I2(v0, v1) BEGIN_LOOP_I(v0.template get<0>(), v1.template get<0>(), v0.template get<1>(), v1.template get<1>(), v0.template get<2>(), v1.template get<2>())
-
-#define BEGIN_LOOP_ZERO_2(v1) BEGIN_LOOP2(make_vec<decltype(v1)::element_type>((decltype(v1)::element_type)0, (decltype(v1)::element_type)0, (decltype(v1)::element_type)0), v1)
-
-#define END_LOOP }}}}
-
-struct voxel_desc_t {
-	virtual size_t get_size_in_bits() const = 0;
-};
-
-struct bit_t : public voxel_desc_t {
-	typedef bool value_type;
-	typedef bool value_type_non_ref;
-	typedef uint8_t storage_type;
-	static const int min_value = 0;
-	static const int max_value = 1;
-	static const size_t size_in_bits = 1;
-
-	virtual size_t get_size_in_bits() const { return size_in_bits; }
-};
-
-struct voxel_uint8_t : public voxel_desc_t {
-	typedef const uint8_t& value_type;
-	typedef uint8_t value_type_non_ref;
-	typedef uint8_t storage_type;
-	static const int min_value = 0;
-	static const int max_value = 255;
-	static const size_t size_in_bits = 8;
-
-	virtual size_t get_size_in_bits() const { return size_in_bits; }
-};
-
-struct voxel_uint32_t : public voxel_desc_t {
-	typedef const uint32_t& value_type;
-	typedef uint32_t value_type_non_ref;
-	typedef uint32_t storage_type;
-	static const int min_value = 0;
-	static const int max_value = std::numeric_limits<uint32_t>::max();
-	static const size_t size_in_bits = 32;
-
-	virtual size_t get_size_in_bits() const { return size_in_bits; }
-};
-
-template <typename T>
-struct normal_and_curvature {
-	std::array<T, 4> nxyz_curv;
-
-	normal_and_curvature() {
-		nxyz_curv.fill(0);
-	}
-
-	normal_and_curvature(int i) {
-		nxyz_curv.fill(T(i));
-	}
-
-	normal_and_curvature(T a, T b, T c, T d) {
-		nxyz_curv = { a,b,c,d };
-	}
-
-	normal_and_curvature& operator=(const normal_and_curvature<T>&) = default;
-
-	normal_and_curvature& operator=(int i) {
-		nxyz_curv.fill(T(i));
-		return *this;
-	};
-
-	normal_and_curvature& operator&=(const normal_and_curvature&) {
-		throw std::runtime_error("Not supported");
-	};
-
-	normal_and_curvature operator&(const normal_and_curvature&) const {
-		throw std::runtime_error("Not supported");
-	};
-
-	normal_and_curvature& operator|=(const normal_and_curvature&) {
-		throw std::runtime_error("Not supported");
-	};
-
-	bool operator==(const normal_and_curvature& other) const {
-		return nxyz_curv == other.nxyz_curv;
-	};
-
-	bool operator!=(const normal_and_curvature& other) const {
-		return !operator==(other);
-	};
-
-	normal_and_curvature& operator~() const {
-		throw std::runtime_error("Not supported");
-	};
-
-	explicit operator bool() const {
-		return nxyz_curv[0] != T(0) || nxyz_curv[1] != T(0) || nxyz_curv[2] != T(0) || nxyz_curv[3] != T(0);
-	};
-
-	bool operator!() const {
-		return !this->operator bool();
-	};
-
-	template <typename U>
-	normal_and_curvature<U> convert() const {
-		const bool remap = std::is_integral<T>::value && !std::is_integral<U>::value;
-		return remap
-			? normal_and_curvature<U>(
-				(U) nxyz_curv[0] / (std::numeric_limits<T>::max()-1),
-				(U) nxyz_curv[1] / (std::numeric_limits<T>::max()-1),
-				(U) nxyz_curv[2] / (std::numeric_limits<T>::max()-1),
-				(U) nxyz_curv[3] / (std::numeric_limits<T>::max()-1)
-			)
-			: normal_and_curvature<U>(
-				nxyz_curv[0], nxyz_curv[1], nxyz_curv[2], nxyz_curv[3]
-			);
-	}
-
-	double curvature() const {
-		return nxyz_curv[3];
-	}
-
-	vec_n<3, T> normal() const {
-		return make_vec<T>(nxyz_curv[0], nxyz_curv[1], nxyz_curv[2]);
-	}
-};
-
-struct normal_and_curvature_t : public voxel_desc_t {
-	typedef const normal_and_curvature<int16_t>& value_type;
-	typedef normal_and_curvature<int16_t> value_type_non_ref;
-	typedef normal_and_curvature<int16_t> storage_type;
-	static const int min_value = 0;
-	static const int max_value = std::numeric_limits<uint32_t>::max();
-	static const size_t size_in_bits = sizeof(normal_and_curvature<int16_t>) * 8;
-
-	virtual size_t get_size_in_bits() const { return size_in_bits; }
-};
-
-enum file_part {
-	file_part_meta,
-	file_part_index,
-	file_part_contents,
-	file_part_primitives
-};
-
-enum chunk_implementations {
-	CK_EMPTY, CK_EXPLICIT, CK_PLANAR, CK_CONSTANT
-};
-
-class abstract_voxel_storage {
-protected:
-	mutable std::array< vec_n<3, size_t>, 2 > bounds_;
-
-public:
-	abstract_voxel_storage() {
-		const size_t mi = std::numeric_limits<size_t>::min();
-		const size_t ma = std::numeric_limits<size_t>::max();
-		bounds_[0] = make_vec(ma, ma, ma);
-		bounds_[1] = make_vec(mi, mi, mi);
-	}
-
-	virtual int value_bits() const { return 1; }
-
-	virtual ~abstract_voxel_storage() {}
-
-	// virtual size_t size() const = 0;
-	// virtual const char* const data() const = 0;
-
-	virtual void write(file_part, std::ostream&) = 0;
-
-	virtual void Get(const vec_n<3, size_t>& pos, void*) const = 0;
-	virtual bool Get(const vec_n<3, size_t>& pos) const = 0;
-	virtual void Set(const vec_n<3, size_t>& pos) = 0;
-	virtual void Set(const vec_n<3, size_t>& pos, void*) = 0;
-
-	virtual bool GetVoxelX(double& x, size_t& i) const = 0;
-	virtual bool GetVoxelY(double& y, size_t& j) const = 0;
-	virtual bool GetVoxelZ(double& z, size_t& k) const = 0;
-
-	virtual bool GetCenter(size_t i, size_t j, size_t k, double& x, double& y, double& z) = 0;
-
-	virtual size_t GetNbX() const = 0;
-	virtual size_t GetNbY() const = 0;
-	virtual size_t GetNbZ() const = 0;
-	vec_n<3, size_t> extents() const {
-		return make_vec(GetNbX(), GetNbY(), GetNbZ());
-	}
-
-	virtual abstract_voxel_storage* inverted(void* location = nullptr) const = 0;
-
-	virtual abstract_voxel_storage* boolean_union(const abstract_voxel_storage* other) = 0;
-	virtual abstract_voxel_storage* boolean_subtraction(const abstract_voxel_storage* other) = 0;
-	virtual abstract_voxel_storage* boolean_intersection(const abstract_voxel_storage* other) = 0;
-
-	virtual void boolean_union_inplace(const abstract_voxel_storage* other) = 0;
-	virtual void boolean_subtraction_inplace(const abstract_voxel_storage* other) = 0;
-	virtual void boolean_intersection_inplace(const abstract_voxel_storage* other) = 0;
-
-	virtual bool is_explicit() { return true; }
-	virtual bool is_constant() { return false; }
-	
-	virtual abstract_voxel_storage* make_explicit(void* location = nullptr) const = 0;
-	virtual abstract_voxel_storage* empty_copy() const = 0;
-	virtual abstract_voxel_storage* empty_copy_as(voxel_desc_t* fmt) const = 0;
-	virtual abstract_voxel_storage* copy(void* location = nullptr) const = 0;
-	virtual abstract_voxel_storage* copy_as(voxel_desc_t* fmt, void* location = nullptr) const = 0;
-
-	virtual size_t ray_intersect_n(const vec_n<3, size_t>& pos, const vec_n<3, size_t>& dir) {
-		// @todo implement more efficiently for subtypes
-		vec_n<3, size_t> p = pos;
-		auto& e = bounds();
-		size_t n = 0;
-		while (true) {
-			if (Get(p)) {
-				n += 1;
-			}
-			p += dir;
-			if ((p > e[1]).any()) {
-				break;
-			}
-			if ((p < e[0]).any()) {
-				break;
-			}
-		}
-		return n;
-	}
-
-	virtual long long unsigned int count() const = 0;
-
-	virtual const std::array< vec_n<3, size_t>, 2 >& bounds() const {
-		return bounds_;
-	}
-
-	virtual const std::array< vec_n<3, size_t>, 2 >& original_bounds() const {
-		return bounds();
-	}
-
-	virtual uint32_t encode() const {
-		throw std::runtime_error("Cannot encode this voxel block");
-	}
-
-	virtual void release(abstract_voxel_storage* c) {
-		// empty on purpose
-	}
-};
-
-class regular_voxel_storage;
+class chunked_voxel_storage;
 
 class set_voxel_iterator {
-	regular_voxel_storage* storage_;
+	chunked_voxel_storage* storage_;
 	vec_n<3, size_t> current_;
 	std::array<vec_n<3, size_t>, 2> bounds_;
 public:
-	set_voxel_iterator(regular_voxel_storage* storage, vec_n<3, size_t> current);
+	set_voxel_iterator(chunked_voxel_storage* storage, vec_n<3, size_t> current);
 	set_voxel_iterator& operator++();
 	bool neighbour(const vec_n<3, long>& d) const;
 	void* value(void*) const;
@@ -298,7 +30,7 @@ struct obj_export_helper {
 		: stream(&fs), vert_counter(n) {}
 };
 
-class regular_voxel_storage : public abstract_voxel_storage {
+class voxel_grid {
 protected:
 	double ox_, oy_, oz_, lx_, ly_, lz_;
 	double d_;
@@ -307,25 +39,7 @@ protected:
 	vec_n<3, double> origin_;
 
 public:
-	set_voxel_iterator begin() {
-		size_t i0, j0, k0, i1, j1, k1;
-		bounds()[0].tie(i0, j0, k0);
-		bounds()[1].tie(i1, j1, k1);
-
-		BEGIN_LOOP_I(i0, i1, j0, j1, k0, k1)
-			if (Get(ijk)) {
-				return set_voxel_iterator(this, ijk);
-			}
-		END_LOOP;
-
-		return end();
-	}
-
-	set_voxel_iterator end() {
-		return set_voxel_iterator(this, bounds()[1] + vec_n<3, size_t>(1U, 1U, 1U));
-	}
-
-	regular_voxel_storage(double ox, double oy, double oz, double d, size_t dimx, size_t dimy, size_t dimz)
+	voxel_grid(double ox, double oy, double oz, double d, size_t dimx, size_t dimy, size_t dimz)
 		: ox_(ox)
 		, oy_(oy)
 		, oz_(oz)
@@ -369,803 +83,22 @@ public:
 
 	const vec_n<3, double>& origin() const { return origin_; }
 
-	void obj_export(std::ostream& fs, bool with_components = true, bool use_value = false, bool with_vertex_normals = false);
-	void obj_export(obj_export_helper& fs, bool with_components = true, bool use_value = false, bool with_vertex_normals = false);
-
-	virtual ~regular_voxel_storage() {}
 };
 
-template<typename U>
-bool RefOrBoolImpl(std::true_type, const U& u, size_t r) {
-	return !!(u & (1 << r));
-}
-
-template<typename U>
-const U& RefOrBoolImpl(std::false_type, const U& u, size_t r) {
-	return u;
-}
-
-namespace {
-	size_t size_in_bytes(size_t n, size_t in_bits) {
-		if (in_bits >= 8U) {
-			return n * in_bits / 8U;
-		} else {
-			return integer_ceil_div(n, 8U / in_bits);
-		}
-	}
-
-	template <typename T>
-	size_t voxel_element_count(const T&) {
-		return 1;
-	}
-
-	template <>
-	size_t voxel_element_count(const uint8_t& v) {
-		return std::bitset<8>(v).count();
-	}
-}
-
-template <typename T>
-class continuous_voxel_storage : public regular_voxel_storage {
+// One concrete top-level grid. Value formats only select the internal chunks.
+class chunked_voxel_storage final : public voxel_grid {
 private:
-	size_t dimz_bytes_;
-	typename T::storage_type* data_;
-	long long unsigned int count_;
-	bool mapped_;
-
-	void calculate_count_() {
-		count_ = 0;
-		if (T::size_in_bits >= 8U) {
-			BEGIN_LOOP(size_t(0), dimx_, 0U, dimy_, 0U, dimz_)
-				if (Get(ijk)) {
-					count_ += 1;
-				}
-			END_LOOP;
-		} else {
-			for (size_t i = 0; i < size(); ++i) {
-				count_ += voxel_element_count(data_[i]);
-			}
-		} 
-	}
-
-	void calculate_bounds_() {
-		const size_t mi = std::numeric_limits<size_t>::min();
-		const size_t ma = std::numeric_limits<size_t>::max();
-		bounds_[0] = make_vec(ma, ma, ma);
-		bounds_[1] = make_vec(mi, mi, mi);
-
-		BEGIN_LOOP(size_t(0), dimx_, 0U, dimy_, 0U, dimz_)
-			if (Get(ijk)) {
-				bounds_[0].inplace_minimum(ijk);
-				bounds_[1].inplace_maximum(ijk);
-			}
-		END_LOOP;
-
-	}
-public:
-	virtual int value_bits() const { return T::size_in_bits; }
-
-	continuous_voxel_storage(double ox, double oy, double oz, double d, size_t dimx, size_t dimy, size_t dimz, void* location=nullptr)
-		: regular_voxel_storage(ox, oy, oz, d, dimx, dimy, dimz)
-		, dimz_bytes_(size_in_bytes(dimz, T::size_in_bits))
-		, count_(0) 
-	{
-		if (location != nullptr) {
-			data_ = new (location) typename T::storage_type[dimx_*dimy_*((T::size_in_bits == 1) ? dimz_bytes_ : dimz_)];
-			mapped_ = true;
-
-			// @todo: store these also in the mmap
-			calculate_count_();
-			calculate_bounds_();
-		} else {
-			data_ = new typename T::storage_type[dimx_*dimy_*((T::size_in_bits == 1) ? dimz_bytes_ : dimz_)];
-			// Not entirely understood, but this was necessary to initialize the normal_and_curvature data to zeros
-			memset(data_, 0, size() * ((T::size_in_bits == 1) ? 1 : sizeof(typename T::storage_type)));
-			mapped_ = false;
-		}
-	}
-
-	void unmap() {
-		auto old = data_;
-		data_ = new typename T::storage_type[dimx_*dimy_*((T::size_in_bits == 1) ? dimz_bytes_ : dimz_)];
-		// Not entirely understood, but this was necessary to initialize the normal_and_curvature data to zeros
-		memcpy(data_, old, size());
-		mapped_ = false;
-	}
-
-	virtual ~continuous_voxel_storage() {
-		if (!mapped_) {
-			delete[] data_;
-		}
-	}
-
-	const typename T::storage_type* const data() const {
-		return data_;
-	}
-
-	typename T::storage_type* data() {
-		return data_;
-	}
-
-	size_t size() const {
-		return dimx_ * dimy_ * ((T::size_in_bits == 1) ? dimz_bytes_ : dimz_);
-	}
-
-	abstract_voxel_storage* copy(void* location = nullptr) const {
-		continuous_voxel_storage* c = new continuous_voxel_storage(ox_, oy_, oz_, d_, dimx_, dimy_, dimz_, location);
-		memcpy(c->data_, data_, size() * ((T::size_in_bits == 1) ? 1 : sizeof(typename T::storage_type)));
-		c->bounds_ = bounds_;
-		c->count_ = count_;
-		return c;
-	}
-
-	abstract_voxel_storage* copy_as(voxel_desc_t* fmt, void* location = nullptr) const {
-		if (fmt->get_size_in_bits() == 1) {
-			continuous_voxel_storage<bit_t>* c = new continuous_voxel_storage<bit_t>(ox_, oy_, oz_, d_, dimx_, dimy_, dimz_, location);
-			BEGIN_LOOP(size_t(0), dimx_, 0U, dimy_, 0U, dimz_)
-				if (Get(ijk)) {
-					c->Set(ijk);
-				}
-			END_LOOP;
-			return c;
-		} else {
-			throw std::runtime_error("Not implemented");
-		}
-	}
-
-	abstract_voxel_storage* empty_copy() const {
-		// @todo is this safe?
-		return nullptr;
-	}
-
-	abstract_voxel_storage* empty_copy_as(voxel_desc_t* fmt) const {
-		// @todo is this safe?
-		return nullptr;
-	}
-
-	abstract_voxel_storage* make_explicit(void* location = nullptr) const {
-		// @todo other code depends on this returning nullptr, but perhaps
-		// that code should call is_explicit() instead?
-		return nullptr;
-	}
-
-	void write(file_part p, std::ostream& os) {
-		if (p == file_part_meta) {
-			os << "CONT" << std::endl
-				<< GetNbX() << std::endl
-				<< GetNbY() << std::endl
-				<< GetNbZ() << std::endl;
-		} else if (p == file_part_contents) {
-			os.write((char*) data(), size());
-		}
-	}
-
-	void Set(const vec_n<3, size_t>& xyz) {
-		Set(xyz, typename T::value_type_non_ref(1));
-	}
-
-	void Set(const vec_n<3, size_t>& pos, void* ptr) {
-		Set(pos, *(typename T::value_type_non_ref*) ptr);
-	}
-
-	void Set(const vec_n<3, size_t>& xyz, const typename T::value_type_non_ref& v) {
-		const size_t& x = xyz.get<0>();
-		const size_t& y = xyz.get<1>();
-		const size_t& z = xyz.get<2>();
-
-		bool updated = false;
-		if (T::size_in_bits >= 8U) {
-			auto& is_set = data_[x + y * dimx_ + z * dimx_ * dimy_];
-			if (!is_set) {
-				count_ += 1;
-			}
-			if (is_set != v) {
-				is_set = v;
-				updated = true;
-			}
-		} else {
-			size_t z8 = z / (8U / T::size_in_bits);
-			uint8_t r = z % (8U / T::size_in_bits);
-			auto& addr = data_[x + y * dimx_ + z8 * dimx_ * dimy_];
-			if (v) {
-				if (!(addr & (1 << r))) {
-					count_ += 1;
-					addr |= 1 << r;
-					updated = true;
-				}
-			} else {
-				if ((addr & (1 << r))) {
-					count_ -= 1;
-					addr &= ~(1u << r);
-					updated = true;
-				}
-			}
-		}
-		if (updated) {
-			bounds_[0].inplace_minimum(make_vec(x, y, z));
-			bounds_[1].inplace_maximum(make_vec(x, y, z));
-		}
-	}
-
-	typename T::value_type ValueAt(const vec_n<3, size_t>& xyz) const {
-		const size_t& x = xyz.get<0>();
-		const size_t& y = xyz.get<1>();
-		const size_t& z = xyz.get<2>();
-
-		if (T::size_in_bits >= 8U) {
-			return data_[x + y * dimx_ + z * dimx_ * dimy_];
-		} else if (T::size_in_bits < 8U)  {
-			size_t z8 = z / (8U / T::size_in_bits);
-			uint8_t r = z % (8U / T::size_in_bits);
-			// @todo why this integral_constant, isn't size_in_bits always < 8U
-			return RefOrBoolImpl(std::integral_constant<bool, T::size_in_bits < 8U>{}, data_[x + y * dimx_ + z8 * dimx_ * dimy_], r);
-		}
-	}
-
-	bool Get(const vec_n<3, size_t>& xyz) const {
-		return !!ValueAt(xyz);
-	}
-
-	void Get(const vec_n<3, size_t>& pos, void* loc) const {
-		*((typename T::value_type_non_ref*) loc) = ValueAt(pos);
-	}
-
-	abstract_voxel_storage* inverted(void* location = nullptr) const {
-		continuous_voxel_storage* c = new continuous_voxel_storage(ox_, oy_, oz_, d_, dimx_, dimy_, dimz_, location);
-		for (size_t i = 0; i < size(); ++i) {
-			if (T::size_in_bits < 8U) {
-				c->data_[i] = ~data_[i];
-			} else {
-				c->data_[i] = data_[i] ? 0 : 1;
-			}
-		}
-		c->count_ = (dimx_ * dimy_ * dimz_) - count();
-		c->calculate_bounds_();
-		return c;
-	}
-
-	abstract_voxel_storage* boolean_union(const abstract_voxel_storage* other) {
-		boolean_union_inplace(other);
-		return nullptr;
-	}
-
-	void boolean_union_inplace(const abstract_voxel_storage* other_) {
-		const continuous_voxel_storage<T>* other = (const continuous_voxel_storage<T>*) other_;
-		if (this->value_bits() == other_->value_bits()) {
-			for (size_t i = 0; i < size(); ++i) {
-				if (T::size_in_bits < 8U) {
-					data_[i] |= other->data_[i];
-				} else if (other->data_[i]) {
-					data_[i] = other->data_[i];
-				}
-			}
-		} else if (this->value_bits() == 32 && other_->value_bits() == 1) {
-			throw std::runtime_error("Not implemented");
-		} else {
-			throw std::runtime_error("Not implemented");
-		}
-		
-		calculate_count_();
-
-		const auto& other_bounds = other_->bounds();
-		bounds_[0].inplace_minimum(other_bounds[0]);
-		bounds_[1].inplace_maximum(other_bounds[1]);
-	}
-
-	abstract_voxel_storage* boolean_subtraction(const abstract_voxel_storage* other) {
-		boolean_subtraction_inplace(other);
-		return nullptr;
-	}
-
-	void boolean_subtraction_inplace(const abstract_voxel_storage* other_) {
-		const continuous_voxel_storage<T>* other = (const continuous_voxel_storage<T>*) other_;
-		if (this->value_bits() == other_->value_bits()) {
-			for (size_t i = 0; i < size(); ++i) {
-				if (T::size_in_bits < 8U) {
-					data_[i] &= ~other->data_[i];
-				} else if (other->data_[i]) {
-					data_[i] = 0;
-				}
-			}
-		} else if (this->value_bits() == 32 && other_->value_bits() == 1) {
-			uint32_t zero = 0;
-			BEGIN_LOOP(size_t(0), dimx_, 0U, dimy_, 0U, dimz_)
-				if (other_->Get(ijk)) {
-					Set(ijk, &zero);
-				}
-			END_LOOP;
-		} else {
-			throw std::runtime_error("Not implemented");
-		}
-		calculate_count_();
-		calculate_bounds_();
-	}
-
-	abstract_voxel_storage* boolean_intersection(const abstract_voxel_storage* other) {
-		boolean_intersection_inplace(other);
-		return nullptr;
-	}
-
-	void boolean_intersection_inplace(const abstract_voxel_storage* other_) {
-		if (this->value_bits() == other_->value_bits()) {
-			const continuous_voxel_storage<T>* other = (const continuous_voxel_storage<T>*) other_;
-			for (size_t i = 0; i < size(); ++i) {
-				data_[i] &= other->data_[i];
-			}
-		} else if (this->value_bits() == 32 && other_->value_bits() == 1) {
-			uint32_t zero = 0;
-			BEGIN_LOOP(size_t(0), dimx_, 0U, dimy_, 0U, dimz_)
-				if (!other_->Get(ijk)) {
-					Set(ijk, &zero);
-				}
-			END_LOOP;
-		} else {
-			throw std::runtime_error("Not implemented");
-		}
-		calculate_count_();
-		calculate_bounds_();
-	}
-
-	long long unsigned int count() const {
-		return count_;
-	}
-
-	bool is_mapped() const {
-		return mapped_;
-	}
-
-	/*
-	size_t ray_intersect_n(const vec_n<3, size_t>& pos, const vec_n<3, size_t>& dir) {
-		if ((dir != {0U, 0U, 1U}).all()) {
-			throw std::runtime_error("not implemented");
-		}
-		if (T::size_in_bits != 1) {
-			throw std::runtime_error("not implemented");
-		}
-		size_t z8 = pos.get<2>() / 8;
-	}
-	*/
-};
-
-template <typename T>
-class planar_voxel_storage : public regular_voxel_storage {
-private:
-	size_t axis_;
-	// @todo should become a map?
-	std::set<size_t> offsets_;
-	std::string text_;
-
-	void build_(size_t offset) {
-		if (!text_.empty()) {
-			text_.push_back(',');
-		}
-		text_.push_back("XYZ"[axis_]);
-		text_.push_back('=');
-		char buff[10];
-		sprintf(buff, "%d", (int)offset);
-		text_ += buff;
-
-		bounds_[0] = vec_n<3, size_t>(0U, 0U, 0U);
-		bounds_[1] = extents() - make_vec<size_t>(1U, 1U, 1U);
-
-		bounds_[0].get(axis_) = *offsets_.begin();
-		bounds_[1].get(axis_) = *offsets_.rbegin();
-	}
-
-public:
-	virtual int value_bits() const { return T::size_in_bits; }
-
-	planar_voxel_storage(double ox, double oy, double oz, double d, size_t dimx, size_t dimy, size_t dimz, size_t axis, size_t offset)
-		: regular_voxel_storage(ox, oy, oz, d, dimx, dimy, dimz)
-		, axis_(axis)
-	{
-		add(offset);
-	}
-
-	const std::set<size_t>& offsets() const {
-		return offsets_;
-	}
-
-	abstract_voxel_storage* copy(void* location = nullptr) const {
-		planar_voxel_storage* c = new planar_voxel_storage(ox_, oy_, oz_, d_, dimx_, dimy_, dimz_, axis_, *offsets_.begin());
-		for (auto it = offsets_.begin(); it != offsets_.end(); ++it) {
-			c->add(*it);
-		}
-		return c;
-	}
-
-	abstract_voxel_storage* copy_as(voxel_desc_t* fmt, void* location = nullptr) const {
-		if (fmt->get_size_in_bits() == 1) {
-			planar_voxel_storage* c = new planar_voxel_storage<bit_t>(ox_, oy_, oz_, d_, dimx_, dimy_, dimz_, axis_, *offsets_.begin());
-			for (auto it = offsets_.begin(); it != offsets_.end(); ++it) {
-				c->add(*it);
-			}
-			return c;
-		}
-		else {
-			throw std::runtime_error("Not implemented");
-		}
-	}
-
-	abstract_voxel_storage* empty_copy() const {
-		// @todo is this safe?
-		return nullptr;
-	}
-
-	abstract_voxel_storage* empty_copy_as(voxel_desc_t* fmt) const {
-		// @todo is this safe?
-		return nullptr;
-	}
-
-	abstract_voxel_storage* inverted(void* location = nullptr) const {
-		throw std::runtime_error("Not implemented");
-	}
-
-	size_t axis() const {
-		return axis_;
-	}
-
-	void add(size_t offset) {
-		auto inserted = offsets_.insert(offset);
-		if (inserted.second) {
-			build_(offset);
-		}
-	}
-
-	const char* const data() const {
-		return text_.c_str();
-	}
-
-	size_t size() const {
-		return text_.size();
-	}
-
-	void write(file_part p, std::ostream& os) {
-		if (p == file_part_primitives) {
-			os.write(data(), size());
-		}
-	}
-
-	void Set(const vec_n<3, size_t>&) {
-		throw std::runtime_error("Invalid");
-	}
-
-	void Set(const vec_n<3, size_t>&, void*) {
-		throw std::runtime_error("Invalid");
-	}
-
-	bool Get(const vec_n<3, size_t>& xyz) const {
-		const size_t& o = xyz.get(axis_);
-		return offsets_.find(o) != offsets_.end();
-	}
-
-	void Get(const vec_n<3, size_t>& xyz, void* loc) const {
-		*((typename T::value_type_non_ref*)loc) = Get(xyz);
-	}
-
-	abstract_voxel_storage* boolean_union(const abstract_voxel_storage* other_) {
-		throw std::runtime_error("Invalid");
-	}
-
-	abstract_voxel_storage* boolean_subtraction(const abstract_voxel_storage* other_) {
-		throw std::runtime_error("Invalid");
-	}
-
-	abstract_voxel_storage* boolean_intersection(const abstract_voxel_storage* other_) {
-		throw std::runtime_error("Invalid");
-	}
-
-	void boolean_union_inplace(const abstract_voxel_storage* other_) {
-		throw std::runtime_error("Invalid");
-	}
-
-	void boolean_subtraction_inplace(const abstract_voxel_storage* other_) {
-		throw std::runtime_error("Invalid");
-	}
-
-	void boolean_intersection_inplace(const abstract_voxel_storage* other_) {
-		throw std::runtime_error("Invalid");
-	}
-
-	bool is_explicit() { return false; }
-
-	continuous_voxel_storage<T>* make_explicit(void* location=nullptr) const {
-		continuous_voxel_storage<T>* c = new continuous_voxel_storage<T>(ox_, oy_, oz_, d_, dimx_, dimy_, dimz_, location);
-
-		std::vector<size_t> dims = { dimx_, dimy_, dimz_ };
-		dims.erase(dims.begin() + axis_);
-
-		std::vector<size_t> axes = { 0, 1, 2 };
-		axes.erase(axes.begin() + axis_);
-
-		vec_n<3, size_t> xyz;
-
-		for (auto& offset : offsets_) {
-
-			xyz.get(axis_) = offset;
-
-			for (size_t i = 0; i < dims[0]; ++i) {
-				xyz.get(axes[0]) = i;
-				for (size_t j = 0; j < dims[1]; ++j) {
-					xyz.get(axes[1]) = j;
-					c->Set(xyz);
-				}
-			}
-
-		}
-
-		return c;
-	}
-
-	long long unsigned int count() const {
-		std::vector<size_t> ex{ dimx_, dimy_, dimz_ };
-		ex.erase(ex.begin() + axis_);
-		return offsets_.size() * ex[0] * ex[1];
-	}
-
-	uint32_t encode() const {
-		if (offsets_.size() > 3) {
-			// @todo this is a bit silly, but probably wouldn't run into this. Except when inverting a plane!
-			throw std::runtime_error("Too many plane definitions for storage in mmap");
-		}
-		std::array<size_t, 3> temp = { dimx_, dimy_, dimz_ };
-		if (temp[axis_] >= (1 << 8)) {
-			throw std::runtime_error("Planar storage dimensions too large for mmap");
-		}
-		uint32_t v = CK_PLANAR;
-		int n = 1;
-		for (auto& o : offsets_) {
-			v |= o << (8 * n);
-			n++;
-		}
-		return v;
-	}
-
-	virtual ~planar_voxel_storage() {}
-};
-
-template <typename T>
-class constant_voxel_storage : public regular_voxel_storage {
-protected:
-	size_t value_;
-public:
-	virtual int value_bits() const { return T::size_in_bits; }
-
-	constant_voxel_storage(double ox, double oy, double oz, double d, size_t dimx, size_t dimy, size_t dimz, size_t value)
-		: regular_voxel_storage(ox, oy, oz, d, dimx, dimy, dimz)
-		, value_(value)
-	{
-		if (value != 0) {
-			bounds_[0] = vec_n<3, size_t>(0U, 0U, 0U);
-			bounds_[1] = extents() - make_vec<size_t>(1U, 1U, 1U);
-		}
-	}
-
-	uint32_t encode() const {
-		return value_ << 8 | CK_CONSTANT;
-	}
-
-	abstract_voxel_storage* copy(void* location = nullptr) const {
-		return new constant_voxel_storage(ox_, oy_, oz_, d_, dimx_, dimy_, dimz_, value_);
-	}
-
-	abstract_voxel_storage* copy_as(voxel_desc_t* fmt, void* location = nullptr) const {
-		if (fmt->get_size_in_bits() == 1) {
-			return new constant_voxel_storage(ox_, oy_, oz_, d_, dimx_, dimy_, dimz_, value_ > 1 ? 1 : value_);
-		} else {
-			throw std::runtime_error("Not implemented");
-		}
-	}
-
-	abstract_voxel_storage* empty_copy() const {
-		// @todo is this safe?
-		return nullptr;
-	}
-
-	abstract_voxel_storage* empty_copy_as(voxel_desc_t* fmt) const {
-		// @todo is this safe?
-		return nullptr;
-	}
-
-	bool is_constant() { return true; }
-
-	size_t value() const {
-		return value_;
-	}
-
-	void Set(const vec_n<3, size_t>&) {
-		throw std::runtime_error("Invalid");
-	}
-
-	void Set(const vec_n<3, size_t>&, void*) {
-		throw std::runtime_error("Invalid");
-	}
-
-	bool Get(const vec_n<3, size_t>&) const {
-		return !!value_;
-	}
-
-	void Get(const vec_n<3, size_t>& pos, void* loc) const {
-		*((typename T::value_type_non_ref*)loc) = value_;
-	}
-
-	abstract_voxel_storage* inverted(void* location = nullptr) const {
-		throw std::runtime_error("Not implemented");
-	}
-
-	abstract_voxel_storage* boolean_union(const abstract_voxel_storage* other_) {
-		throw std::runtime_error("Invalid");
-	}
-
-	abstract_voxel_storage* boolean_subtraction(const abstract_voxel_storage* other_) {
-		throw std::runtime_error("Invalid");
-	}
-
-	abstract_voxel_storage* boolean_intersection(const abstract_voxel_storage* other_) {
-		throw std::runtime_error("Invalid");
-	}
-
-	void boolean_union_inplace(const abstract_voxel_storage* other_) {
-		throw std::runtime_error("Invalid");
-	}
-
-	void boolean_subtraction_inplace(const abstract_voxel_storage* other_) {
-		throw std::runtime_error("Invalid");
-	}
-
-	void boolean_intersection_inplace(const abstract_voxel_storage* other_) {
-		throw std::runtime_error("Invalid");
-	}
-
-	bool is_explicit() { return false; }
-
-	continuous_voxel_storage<T>* make_explicit(void* location = nullptr) const {
-		continuous_voxel_storage<T>* c = new continuous_voxel_storage<T>(ox_, oy_, oz_, d_, dimx_, dimy_, dimz_, location);
-		if (value_ != 0) {
-			BEGIN_LOOP(size_t(0), dimx_, 0U, dimy_, 0U, dimz_)
-				c->Set(ijk);
-			END_LOOP;
-		}
-
-		return c;
-	}
-
-	void write(file_part p, std::ostream& os) {
-		if (p == file_part_primitives) {
-			os << "CONST(" << value_ << ")";
-		}
-	}
-
-	long long unsigned int count() const {
-		if (value_ == 0) {
-			return 0;
-		} else {
-			return dimx_ * dimy_ * dimz_;
-		}
-	}
-
-	virtual ~constant_voxel_storage() {}
-};
-
-#ifndef SWIG
-template <typename T, size_t N>
-class multi_dim_array {
-private:
-	T * ts_;
-	std::array<size_t, N> dims_;
-	bool mapped_;
-
-	template<int i = 0, long long M = N, typename... Tp>
-	inline typename std::enable_if < i == M || i < 0, size_t>::type reduce_multiply_() const {
-		return 1;
-	}
-
-	template<int i = 0, long long M = N, typename... Tp>
-	inline typename std::enable_if< i < M && i >= 0, size_t>::type reduce_multiply_() const {
-		return dims_.at(i) * reduce_multiply_<i + 1, M>();
-	}
-
-	template<int i = 0, long long M = N, typename... Tp>
-	inline typename std::enable_if<i == M, size_t>::type calculate_index_(const std::tuple<Tp...>& idx) const {
-		return 0;
-	}
-
-	template<int i = 0, long long M = N, typename... Tp>
-	inline typename std::enable_if< i < M, size_t>::type calculate_index_(const std::tuple<Tp...>& idx) const {
-#ifndef NDEBUG
-		if (std::get<i>(idx) >= dims_.at(i)) {
-			throw std::runtime_error("Index out of bounds");
-		}
-#endif
-		return reduce_multiply_<0, i>() * std::get<i>(idx) + calculate_index_<i + 1, M>(idx);
-	}
-
-public:
-	typedef T element_type;
-
-	multi_dim_array()
-		: ts_(nullptr), mapped_(false) {}
-
-	~multi_dim_array() {
-		if (!mapped_) {
-			delete ts_;
-		}
-	}
-
-	template <typename... DimsT>
-	void resize(void* location, DimsT... dims) {
-		static_assert(N == sizeof...(dims), "Number of dimension does not match");
-		dims_ = { dims... };
-		size_t total = reduce_multiply_();
-
-		if (!mapped_) {
-			delete ts_;
-		}
-
-		if (location != nullptr) {
-			ts_ = new (location) T[total];
-			mapped_ = true;
-		} else {
-			ts_ = new T[total]{ 0 };
-		}
-	}
-
-	template <typename... DimsT>
-	multi_dim_array(void* location, DimsT... dims) {
-		resize(location, dims...);
-	}
-
-	template <typename... PosT>
-	T& get(PosT... i) {
-		static_assert(N == sizeof...(i), "Number of dimension does not match");
-		auto tup = std::make_tuple(i...);
-		return ts_[calculate_index_(tup)];
-	}
-
-	template <typename... PosT>
-	const T& get(PosT... i) const {
-		static_assert(N == sizeof...(i), "Number of dimension does not match");
-		auto tup = std::make_tuple(i...);
-		return ts_[calculate_index_(tup)];
-	}
-
-	const std::array<size_t, N>& dimensions() const {
-		return dims_;
-	}
-
-	T*& begin() {
-		return &ts_[0];
-	}
-
-	T* cbegin() const {
-		return &ts_[0];
-	}
-
-	T*& end() {
-		return &ts_[reduce_multiply_() - 1];
-	}
-
-	T* cend() const {
-		return &ts_[reduce_multiply_() - 1];
-	}
-
-	size_t count() const {
-		return reduce_multiply_();
-	}
-
-	size_t size_bytes() const {
-		return sizeof(element_type) * reduce_multiply_();
-	}
-};
-
-#include <boost/iostreams/device/mapped_file.hpp>
-
-namespace io = boost::iostreams;
-
-#endif
-
-class abstract_chunked_voxel_storage : public regular_voxel_storage {
-protected:
+    mutable std::array<vec_n<3, size_t>, 2> bounds_;
+    voxel_desc_t format_;
+    voxel_chunk** chunks_ = nullptr;
+    chunked_voxel_storage* base_ = nullptr;
+    void initialize_chunks() {
+        if (!chunk_size_ || d_ <= 0) throw std::invalid_argument("Invalid voxel or chunk size");
+        if (format_.bits != 1 && format_.bits != 8 && format_.bits != 32 && format_.bits != 64)
+            throw std::invalid_argument("Unsupported voxel format");
+        chunks_ = new voxel_chunk*[total_nchunks_]{};
+    }
+    void release(voxel_chunk*) {}
 	// hack for multithreading
 	bool bounds_locked_;
 
@@ -1183,27 +116,27 @@ protected:
 	/////
 	// Some helper stuff for boolean operations
 
-	virtual abstract_chunked_voxel_storage* new_with_size(vec_n<3, long> idx, vec_n<3, size_t> numchunks) = 0;
+	chunked_voxel_storage* new_with_size(vec_n<3, long> idx, vec_n<3, size_t> numchunks) { return new chunked_voxel_storage(idx, d_, chunk_size_, numchunks, format_); }
 
 	enum boolean_mode { OP_UNION, OP_SUBTRACTION, OP_INTERSECTION };
 	enum chunk_status { CK_EMPTY, CK_MIXED_IMPL, CK_MIXED_EXPL, CK_FULL };
 
-	virtual void* next_slot() {
+	void* next_slot() {
 		return nullptr;
 	}
 
-	static abstract_voxel_storage* get_chunk(const abstract_chunked_voxel_storage* this_, const vec_n<3, long>& idx) {
+	static voxel_chunk* get_chunk(const chunked_voxel_storage* this_, const vec_n<3, long>& idx) {
 		auto idx_local = idx - this_->grid_offset_;
 		return this_->get_chunk(idx_local.as<size_t>());
 	}
 
-	static void set_chunk(abstract_chunked_voxel_storage* this_, const vec_n<3, long>& idx, abstract_voxel_storage* c) {
+	static void set_chunk(chunked_voxel_storage* this_, const vec_n<3, long>& idx, voxel_chunk* c) {
 		auto idx_local = idx - this_->grid_offset_;
 		// @todo free
 		this_->set_chunk(idx_local.as<size_t>(), c);
 	}
 
-	static chunk_status get_chunk_status_local(const abstract_chunked_voxel_storage* this_, const vec_n<3, size_t>& idx) {
+	static chunk_status get_chunk_status_local(const chunked_voxel_storage* this_, const vec_n<3, size_t>& idx) {
 		auto c = this_->get_chunk(idx);
 		auto cs = this_->chunk_size_;
 		if (c == nullptr || c->count() == 0) {
@@ -1217,7 +150,7 @@ protected:
 		}
 	}
 
-	static chunk_status get_chunk_status(const abstract_chunked_voxel_storage* this_, const vec_n<3, long>& idx) {
+	static chunk_status get_chunk_status(const chunked_voxel_storage* this_, const vec_n<3, long>& idx) {
 		auto idx_local = idx - this_->grid_offset_;
 		if ((idx_local < make_vec<long>(0, 0, 0)).any() || (idx_local.as<size_t>() >= this_->num_chunks()).any()) {
 			return CK_EMPTY;
@@ -1225,17 +158,18 @@ protected:
 		return get_chunk_status_local(this_,idx_local.as<size_t>());
 	}
 
-	abstract_voxel_storage* make_explicit(void* location = nullptr) const {
+	chunked_voxel_storage* make_explicit(void* location = nullptr) const {
 		throw std::runtime_error("Not implemented");
 	}
 
-	abstract_voxel_storage* inverted(void* location = nullptr) const {
+public:
+	chunked_voxel_storage* inverted(void* location = nullptr) const {
 		auto zero = make_vec<size_t>(0U, 0U, 0U);
-		abstract_chunked_voxel_storage* n = (abstract_chunked_voxel_storage*) empty_copy();
+		chunked_voxel_storage* n = empty_copy();
 		BEGIN_LOOP2(zero, num_chunks())
 			chunk_status Sa = get_chunk_status_local(this, ijk);
-			abstract_voxel_storage* to_delete = nullptr;
-			abstract_voxel_storage* inv;
+			voxel_chunk* to_delete = nullptr;
+			voxel_chunk* inv;
 			switch (Sa) {
 			case CK_FULL:
 				// Inversion of full chunk is empty so can remain unset
@@ -1255,13 +189,14 @@ protected:
 		return n;
 	}
 
-	abstract_voxel_storage* boolean_operation(const abstract_chunked_voxel_storage* other, boolean_mode mode, bool inplace=false) {
-		abstract_chunked_voxel_storage* n;
+private:
+	chunked_voxel_storage* boolean_operation(const chunked_voxel_storage* other, boolean_mode mode, bool inplace=false) {
+		chunked_voxel_storage* n;
 
 		auto left = grid_offset_;
 		auto right = left + num_chunks().as<long>();
 
-		if (std::fabs(voxel_size() - other->voxel_size()) > 1.e-7) {
+		if (chunk_size_ != other->chunk_size_ || std::fabs(voxel_size() - other->voxel_size()) > 1.e-7) {
 			throw std::runtime_error("Cowardly refusing to perform different boolean operation on differently spaced grids");
 		}
 
@@ -1340,15 +275,15 @@ protected:
 				release(get_chunk(this, ijk));
 			}
 
-			abstract_voxel_storage* a_explicit;
+			voxel_chunk* a_explicit;
 			if (a == nullptr) {
-				a_explicit = a = n->get_or_create_chunk(ijk.as<size_t>());
+				a_explicit = a = n->get_or_create_chunk((ijk - n->grid_offset_).as<size_t>());
 			} else {
 				a_explicit = a->is_explicit() ? (inplace ? a : a->copy(n->next_slot())) : a->make_explicit(n->next_slot());
 			}
 			// b is temporary, so not assigned next_slot
-			abstract_voxel_storage* b_temp = b->is_explicit() ? nullptr : b->make_explicit();
-			abstract_voxel_storage* b_forced_explicit = b_temp ? b_temp : b;
+			voxel_chunk* b_temp = b->is_explicit() ? nullptr : b->make_explicit();
+			voxel_chunk* b_forced_explicit = b_temp ? b_temp : b;
 			if (mode == OP_UNION) {
 				a_explicit->boolean_union(b_forced_explicit);
 			} else if (mode == OP_SUBTRACTION) {
@@ -1358,9 +293,6 @@ protected:
 			}
 			delete b_temp;
 
-			if (inplace && a_explicit != a) {
-				delete a;
-			}
 			if (!inplace || a_explicit != a) {
 				set_chunk(n, ijk, a_explicit);
 			}			
@@ -1381,8 +313,8 @@ public:
 		return grid_offset_;
 	}
 
-	abstract_chunked_voxel_storage(const vec_n<3, long>& grid_offset, double d, size_t chunk_size, const vec_n<3, size_t>& num_chunks)
-		: regular_voxel_storage(
+	chunked_voxel_storage(const vec_n<3, long>& grid_offset, double d, size_t chunk_size, const vec_n<3, size_t>& num_chunks, voxel_desc_t format = bit_t())
+		: voxel_grid(
 			grid_offset.get<0>() * (long) chunk_size * d,
 			grid_offset.get<1>() * (long) chunk_size * d,
 			grid_offset.get<2>() * (long) chunk_size * d,
@@ -1397,18 +329,21 @@ public:
 		, nchunksz_(num_chunks.get<2>())
 		, total_nchunks_(nchunksx_ * nchunksy_ * nchunksz_)
 		, grid_offset_(grid_offset)
-	{}
+        , format_(format)
+    { initialize_chunks(); }
 
-	abstract_chunked_voxel_storage(double ox, double oy, double oz, double d, size_t dimx, size_t dimy, size_t dimz, size_t chunk_size)
+	chunked_voxel_storage(double ox, double oy, double oz, double d, size_t dimx, size_t dimy, size_t dimz, size_t chunk_size, voxel_desc_t format = bit_t())
 		// to be overwritten in function body
-		: regular_voxel_storage(ox, oy, oz, d, dimx, dimy, dimz)
+		: voxel_grid(ox, oy, oz, d, dimx, dimy, dimz)
 		, bounds_locked_(false)
 		, chunk_size_(chunk_size)
 		, nchunksx_(0)
 		, nchunksy_(0)
 		, nchunksz_(0)
 		, total_nchunks_(0)
+        , format_(format)
 	{
+		if (!chunk_size || d <= 0) throw std::invalid_argument("Invalid voxel or chunk size");
 		// NB: Floor is necessary here as conversion to long does trunc()
 		grid_offset_ = (origin_ / (d * chunk_size_)).floor().as<long>();
 
@@ -1435,6 +370,7 @@ public:
 		dimz_ = nchunksz_ * chunk_size_;
 
 		total_nchunks_ = nchunksx_ * nchunksy_ * nchunksz_;
+        initialize_chunks();
 	}
 
 	void lock_bounds() {
@@ -1446,16 +382,12 @@ public:
 		bounds_locked_ = false;
 	}
 
-	virtual abstract_voxel_storage* get_chunk(const vec_n<3, size_t>& pos) const = 0;
-	virtual abstract_voxel_storage* get_or_create_chunk(const vec_n<3, size_t>& pos) = 0;
-	virtual void set_chunk(const vec_n<3, size_t>& pos, abstract_voxel_storage*) = 0;
 
 	void Set(const vec_n<3, size_t>& xyz) {
 		vec_n<3, size_t> cxyz = xyz / chunk_size_;
 		auto c = get_or_create_chunk(cxyz);
 		if (!c->is_explicit()) {
 			auto c2 = c->make_explicit(next_slot());
-			delete c;
 			c = c2;
 			set_chunk(cxyz, c2);
 		}
@@ -1467,79 +399,48 @@ public:
 		auto c = get_or_create_chunk(cxyz);
 		if (!c->is_explicit()) {
 			auto c2 = c->make_explicit(next_slot());
-			delete c;
 			c = c2;
 			set_chunk(cxyz, c2);
 		}
 		c->Set(xyz - cxyz * chunk_size_, v);
 	}
 
-	abstract_voxel_storage* boolean_union(const abstract_voxel_storage* other_) {
-		const abstract_chunked_voxel_storage* other = (const abstract_chunked_voxel_storage*) other_;
+	chunked_voxel_storage* boolean_union(const chunked_voxel_storage* other_) {
+		const chunked_voxel_storage* other = (const chunked_voxel_storage*) other_;
 		return boolean_operation(other, OP_UNION);
 	}
 
-	abstract_voxel_storage* boolean_subtraction(const abstract_voxel_storage* other_) {
-		const abstract_chunked_voxel_storage* other = (const abstract_chunked_voxel_storage*)other_;
+	chunked_voxel_storage* boolean_subtraction(const chunked_voxel_storage* other_) {
+		const chunked_voxel_storage* other = (const chunked_voxel_storage*)other_;
 		return boolean_operation(other, OP_SUBTRACTION);
 	}
 
-	abstract_voxel_storage* boolean_intersection(const abstract_voxel_storage* other_) {
-		const abstract_chunked_voxel_storage* other = (const abstract_chunked_voxel_storage*)other_;
+	chunked_voxel_storage* boolean_intersection(const chunked_voxel_storage* other_) {
+		const chunked_voxel_storage* other = (const chunked_voxel_storage*)other_;
 		return boolean_operation(other, OP_INTERSECTION);
 	}
 
-	void boolean_union_inplace(const abstract_voxel_storage* other_) {
-		const abstract_chunked_voxel_storage* other = (const abstract_chunked_voxel_storage*)other_;
+	void boolean_union_inplace(const chunked_voxel_storage* other_) {
+		const chunked_voxel_storage* other = (const chunked_voxel_storage*)other_;
 		boolean_operation(other, OP_UNION, true);
 	}
 
-	void boolean_subtraction_inplace(const abstract_voxel_storage* other_) {
-		const abstract_chunked_voxel_storage* other = (const abstract_chunked_voxel_storage*)other_;
+	void boolean_subtraction_inplace(const chunked_voxel_storage* other_) {
+		const chunked_voxel_storage* other = (const chunked_voxel_storage*)other_;
 		boolean_operation(other, OP_SUBTRACTION, true);
 	}
 
-	void boolean_intersection_inplace(const abstract_voxel_storage* other_) {
-		const abstract_chunked_voxel_storage* other = (const abstract_chunked_voxel_storage*)other_;
+	void boolean_intersection_inplace(const chunked_voxel_storage* other_) {
+		const chunked_voxel_storage* other = (const chunked_voxel_storage*)other_;
 		boolean_operation(other, OP_INTERSECTION, true);
 	}
 
-	void create_constant(vec_n<3, size_t> c, size_t value) {
-		if (get_chunk(c) != nullptr) {
-			throw std::runtime_error("Invalid");
-		}
-		if (value == 1) {
-			vec_n<3, double> O = vec_n<3, double>(ox_, oy_, oz_) + (c * chunk_size_).as<double>() * d_;
-			set_chunk(c, new constant_voxel_storage<bit_t>(
-				O.get(0), O.get(1), O.get(2),
-				d_, chunk_size_, chunk_size_, chunk_size_, value));
-		}
-	}
 
-	bool create_plane_primitive(vec_n<3, size_t> c, size_t axis, size_t offset) {
-		if (get_chunk(c) != nullptr) {
-			if (get_chunk(c)->is_explicit()) {
-				throw std::runtime_error("Invalid");
-			}
 
-			planar_voxel_storage<bit_t>* p = (planar_voxel_storage<bit_t>*) get_chunk(c);
-			if (p->axis() != axis) {
-				return false;
-			} else {
-				p->add(offset);
-				return true;
-			}
-		} else {
-			vec_n<3, double> O = vec_n<3, double>(ox_, oy_, oz_) + (c * chunk_size_).as<double>() * d_;
-			set_chunk(c, new planar_voxel_storage<bit_t>(
-				O.get(0), O.get(1), O.get(2),
-				d_, chunk_size_, chunk_size_, chunk_size_, axis, offset));
-			return true;
-		}
-	}
 
-	virtual const std::array< vec_n<3, size_t>, 2 >& bounds() const {
-		if (bounds_locked_) {
+
+	const std::array< vec_n<3, size_t>, 2 >& bounds() const {
+		if (base_ || bounds_locked_) {
 			return bounds_;
 		}
 
@@ -1604,147 +505,116 @@ public:
 		}
 	}
 
-	virtual ~abstract_chunked_voxel_storage() {}
-};
 
-// @todo why is this not a template class?
-class memory_mapped_chunked_voxel_storage : public abstract_chunked_voxel_storage {
-private:
-	std::string filename_;
-	io::mapped_file file_;
-	size_t block_size_;
-	size_t blocks_requested_;
-	multi_dim_array<uint64_t, 3> chunk_index_;
-	multi_dim_array<abstract_voxel_storage*, 3> chunk_pointers_;
-	std::vector<uint64_t> freed_;
-	char* next_slot_;
-
-	virtual void* next_slot() {
-		if (!freed_.empty()) {
-			auto ptr = file_.data() + freed_.back();
-			freed_.pop_back();
-			return ptr;
-		}
-
-		if (blocks_requested_ >= total_nchunks_) {
-			throw std::runtime_error("mmaped space depleted");
-		}
-		auto n = next_slot_;
-		next_slot_ += block_size_;
-		blocks_requested_++;
-		return n;
-	}
-
-	void release(abstract_voxel_storage* c) {
-		auto cc = dynamic_cast<continuous_voxel_storage<bit_t>*>(c);
-		if (cc) {
-			freed_.push_back((char*)cc->data() - file_.data());
-			cc->unmap();
-		} else {
-			throw std::runtime_error("Can only release storage for continuous blocks");
-		}
-	}
-
-	void initialize_() {
-		blocks_requested_ = 0;
-
-		block_size_ = chunk_size_ * chunk_size_ * integer_ceil_div(chunk_size_, 8U / bit_t::size_in_bits);
-
-		if (total_nchunks_ > ((1 << 30) - 1)) {
-			throw std::runtime_error("Number of chunks too large");
-		}
-
-		// @note: this is just to be able to calcute header size
-		chunk_index_.resize(nullptr, nchunksx_, nchunksy_, nchunksz_);
-
-		io::basic_mapped_file_params<std::string> params;
-		params.flags = io::mapped_file_base::readwrite;
-		params.path = filename_;
-
-		bool file_exists;
-		{
-			std::ifstream fs(filename_.c_str());
-			file_exists = fs.good();
-		}
-		// if (!file_exists) {
-		// @ todo force new files for now		
-		params.new_file_size = header_size() + total_nchunks_ * block_size_;
-		// }
-		
-		try {
-			file_.open(params);
-		} catch (std::exception& e) {
-			throw std::runtime_error(e.what());
-		}
-		
-		next_slot_ = file_.data() + header_size();
-
-		chunk_index_.resize(file_.data(), nchunksx_, nchunksy_, nchunksz_);
-		chunk_pointers_.resize(nullptr, nchunksx_, nchunksy_, nchunksz_);
-
-		BEGIN_LOOP(size_t(0), nchunksx_, 0U, nchunksy_, 0U, nchunksz_)
-			if (chunk_index_.get(ijk.get<0>(), ijk.get<1>(), ijk.get<2>())) {
-				uint32_t ty = chunk_index_.get(ijk.get<0>(), ijk.get<1>(), ijk.get<2>()) >> 32;
-				uint32_t da = chunk_index_.get(ijk.get<0>(), ijk.get<1>(), ijk.get<2>()) & 0xFFFFFFFF;
-				auto O = origin() + ijk.as<double>() * voxel_size();
-				if (ty == CK_EXPLICIT) {
-					chunk_pointers_.get(ijk.get<0>(), ijk.get<1>(), ijk.get<2>()) = new continuous_voxel_storage<bit_t>(
-						O.get<0>(), O.get<1>(), O.get<2>(),
-						voxel_size(),
-						chunk_size_, chunk_size_, chunk_size_, file_.data() + da);
-
-					if (file_.data() + da >= next_slot_) {
-						next_slot_ = file_.data() + da + block_size_;
-					}
-				} else {
-					throw std::runtime_error("@todo");
-				}
-			}
-		END_LOOP;
-	}
-
-	abstract_chunked_voxel_storage* new_with_size(vec_n<3, long> idx, vec_n<3, size_t> numchunks) {
-		return new memory_mapped_chunked_voxel_storage(idx, d_, chunk_size_, numchunks, factory::mmap_filename());
-	}
 
 public:
-	using abstract_chunked_voxel_storage::get_chunk;
+	set_voxel_iterator begin() {
+		size_t i0, j0, k0, i1, j1, k1;
+		bounds()[0].tie(i0, j0, k0);
+		bounds()[1].tie(i1, j1, k1);
 
-	memory_mapped_chunked_voxel_storage(double ox, double oy, double oz, double d, size_t dimx, size_t dimy, size_t dimz, size_t chunk_size, const std::string& filename)
-		: abstract_chunked_voxel_storage(ox, oy, oz, d, dimx, dimy, dimz, chunk_size)
-		, filename_(filename)
-	{
-		initialize_();
-	}
-
-	memory_mapped_chunked_voxel_storage(const vec_n<3, long>& grid_offset, double d, size_t chunk_size, const vec_n<3, size_t>& num_chunks, const std::string& filename)
-		: abstract_chunked_voxel_storage(grid_offset, d, chunk_size, num_chunks)
-		, filename_(filename)
-	{
-		initialize_();
-	}
-	
-	size_t header_size() const {
-		return chunk_index_.size_bytes();
-	}
-
-	long long unsigned int count() const {
-		long long unsigned int n = 0;
-		for (auto it = chunk_pointers_.cbegin(); it != chunk_pointers_.cend(); ++it) {
-			if ((*it) != nullptr) {
-				n += (*it)->count();
+		BEGIN_LOOP_I(i0, i1, j0, j1, k0, k1)
+			if (Get(ijk)) {
+				return set_voxel_iterator(this, ijk);
 			}
-		}
-		return n;
+		END_LOOP;
+
+		return end();
 	}
 
-	inline abstract_voxel_storage* get_chunk(const vec_n<3, size_t>& xyz) const final {
-		return chunk_pointers_.get(xyz.get<0>(), xyz.get<1>(), xyz.get<2>());
+	set_voxel_iterator end() {
+		return set_voxel_iterator(this, bounds()[1] + vec_n<3, size_t>(1U, 1U, 1U));
+	}
+
+	void obj_export(std::ostream& fs, bool with_components = true, bool use_value = false, bool with_vertex_normals = false);
+	void obj_export(obj_export_helper& fs, bool with_components = true, bool use_value = false, bool with_vertex_normals = false);
+
+
+    chunked_voxel_storage(const chunked_voxel_storage&) = delete;
+    chunked_voxel_storage& operator=(const chunked_voxel_storage&) = delete;
+    ~chunked_voxel_storage() {
+        if (!base_) {
+            for (size_t i = 0; i < total_nchunks_; ++i) delete chunks_[i];
+            delete[] chunks_;
+        }
+    }
+    int value_bits() const { return static_cast<int>(format_.bits); }
+    vec_n<3, size_t> extents() const { return make_vec(dimx_, dimy_, dimz_); }
+    const std::array<vec_n<3, size_t>, 2>& original_bounds() const { return base_ ? base_->bounds() : bounds(); }
+    chunked_voxel_storage* base() const { return base_; }
+    chunked_voxel_storage* empty_copy() const { return empty_copy_as(&format_); }
+    chunked_voxel_storage* empty_copy_as(const voxel_desc_t* fmt) const {
+        return new chunked_voxel_storage(grid_offset_, d_, chunk_size_, num_chunks(), *fmt);
+    }
+    chunked_voxel_storage* copy(void* = nullptr) const {
+        auto result = empty_copy();
+        for (size_t i = 0; i < total_nchunks_; ++i) if (chunks_[i]) result->chunks_[i] = chunks_[i]->copy();
+        return result;
+    }
+    chunked_voxel_storage* copy_as(voxel_desc_t* fmt, void* = nullptr) const {
+        if (fmt->bits == format_.bits) return copy();
+        if (fmt->bits != 1) throw std::runtime_error("Only conversion to bits is supported");
+        auto result = empty_copy_as(fmt);
+        for (size_t i = 0; i < total_nchunks_; ++i) if (chunks_[i]) result->chunks_[i] = chunks_[i]->copy_as(fmt);
+        return result;
+    }
+    voxel_chunk* get_or_create_chunk(const vec_n<3, size_t>& ijk) {
+        validate_chunk_index(ijk);
+        auto& c = chunks_[ijk.get(0) + ijk.get(1) * nchunksx_ + ijk.get(2) * nchunksx_ * nchunksy_];
+        if (!c) {
+            auto O = origin_ + (ijk * chunk_size_).as<double>() * d_;
+            switch (value_bits()) {
+            case 1: c = new continuous_voxel_storage<bit_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); break;
+            case 8: c = new continuous_voxel_storage<voxel_uint8_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); break;
+            case 32: c = new continuous_voxel_storage<voxel_uint32_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); break;
+            case 64: c = new continuous_voxel_storage<normal_and_curvature_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); break;
+
+            default: throw std::runtime_error("Unsupported voxel format");
+            }
+        }
+        return c;
+    }
+    void ensure_continuous_chunk(const vec_n<3, size_t>& index) {
+        auto c = get_or_create_chunk(index);
+        if (!c->is_explicit()) set_chunk(index, c->make_explicit());
+    }
+
+    // Requires the allocation phase to have materialized this chunk already.
+    void merge_chunk_occupancy(const vec_n<3, size_t>& index, const unsigned char* mask) {
+        auto c = get_chunk(index);
+        if (!c || !c->is_explicit()) throw std::logic_error("Occupancy import requires a continuous chunk");
+        switch (value_bits()) {
+        case 1: static_cast<continuous_voxel_storage<bit_t>*>(c)->merge_occupancy(mask); break;
+        case 8: static_cast<continuous_voxel_storage<voxel_uint8_t>*>(c)->merge_occupancy(mask); break;
+        case 32: static_cast<continuous_voxel_storage<voxel_uint32_t>*>(c)->merge_occupancy(mask); break;
+        case 64: static_cast<continuous_voxel_storage<normal_and_curvature_t>*>(c)->merge_occupancy(mask); break;
+        }
+    }
+
+    static chunked_voxel_storage* make(chunked_voxel_storage* source, size_t i, size_t n) {
+        auto result = source->empty_copy();
+        delete[] result->chunks_;
+        result->chunks_ = source->chunks_;
+        result->base_ = source;
+        result->bounds_ = source->bounds();
+        auto width = result->bounds_[1].get(0) - result->bounds_[0].get(0) + 1;
+        result->bounds_[0].get(0) += i * (width / n);
+        if (i + 1 < n) result->bounds_[1].get(0) = result->bounds_[0].get(0) + width / n - 1;
+        return result;
+    }
+	inline voxel_chunk* get_chunk(const vec_n<3, size_t>& ijk) const {
+		validate_chunk_index(ijk);
+		const size_t& i = ijk.get<0>();
+		const size_t& j = ijk.get<1>();
+		const size_t& k = ijk.get<2>();
+
+		voxel_chunk*& c = chunks_[i + j * nchunksx_ + k * nchunksx_ * nchunksy_];
+		return c;
 	}
 
 	bool Get(const vec_n<3, size_t>& xyz) const {
 		vec_n<3, size_t> cxyz = xyz / chunk_size_;
-		abstract_voxel_storage* c = get_chunk(cxyz);
+		voxel_chunk* c = get_chunk(cxyz);
 		if (c == nullptr) {
 			return false;
 		}
@@ -1753,225 +623,23 @@ public:
 
 	void Get(const vec_n<3, size_t>& xyz, void* loc) const {
 		vec_n<3, size_t> cxyz = xyz / chunk_size_;
-		abstract_voxel_storage* c = get_chunk(cxyz);
+		voxel_chunk* c = get_chunk(cxyz);
 		if (c == nullptr) {
-			throw std::runtime_error("Not implemented, no template arg");
-		}
-		c->Get(xyz - cxyz * chunk_size_, loc);
-	}
-
-	abstract_voxel_storage* empty_copy() const {
-		auto nc = num_chunks();
-		return new memory_mapped_chunked_voxel_storage(grid_offset_, d_, chunk_size_, nc, factory::mmap_filename());
-	}
-
-	abstract_voxel_storage* empty_copy_as(voxel_desc_t* fmt) const {
-		throw std::runtime_error("not implemented");
-	}
-
-	abstract_voxel_storage* copy(void* location = nullptr) const {
-		auto nc = num_chunks();
-		memory_mapped_chunked_voxel_storage* c = new memory_mapped_chunked_voxel_storage(grid_offset_, d_, chunk_size_, nc, factory::mmap_filename());
-
-		BEGIN_LOOP(size_t(0), nchunksx_, 0U, nchunksy_, 0U, nchunksz_)
-			if (get_chunk(ijk) != nullptr) {
-				c->set_chunk(ijk, get_chunk(ijk)->copy(c->next_slot()));
-			}
-		END_LOOP;
-
-		return c;
-	}
-
-	abstract_voxel_storage* copy_as(voxel_desc_t* fmt, void* location = nullptr) const {
-		auto nc = num_chunks();
-		memory_mapped_chunked_voxel_storage* c = new memory_mapped_chunked_voxel_storage(grid_offset_, d_, chunk_size_, nc, factory::mmap_filename());
-
-		BEGIN_LOOP(size_t(0), nchunksx_, 0U, nchunksy_, 0U, nchunksz_)
-			if (get_chunk(ijk) != nullptr) {
-				c->set_chunk(ijk, get_chunk(ijk)->copy(c->next_slot()));
-			}
-		END_LOOP;
-
-		return c;
-	}
-
-	abstract_voxel_storage* get_or_create_chunk(const vec_n<3, size_t>& ijk) {
-		const size_t& i = ijk.get<0>();
-		const size_t& j = ijk.get<1>();
-		const size_t& k = ijk.get<2>();
-
-		if (chunk_pointers_.get(i, j, k) == nullptr) {
-			auto O = origin() + vec_n<3, size_t>(i, j, k).as<double>() * voxel_size();
-			continuous_voxel_storage<bit_t>* c;
-			chunk_pointers_.get(i, j, k) = c = new continuous_voxel_storage<bit_t>(
-				O.get<0>(), O.get<1>(), O.get<2>(),
-				voxel_size(),
-				chunk_size_, chunk_size_, chunk_size_, next_slot());
-			chunk_index_.get(i, j, k) = (uint32_t) ((char*) c->data() - file_.data());
-		}
-
-		return chunk_pointers_.get(i, j, k);
-	}
-
-	void set_chunk(const vec_n<3, size_t>& ijk, abstract_voxel_storage* s) {
-		const size_t& i = ijk.get<0>();
-		const size_t& j = ijk.get<1>();
-		const size_t& k = ijk.get<2>();
-
-		// @todo can s be null?
-
-		// if (!freed_.empty()) { ...
-		
-		chunk_pointers_.get(i, j, k) = s;
-		if (s->is_explicit()) {
-			auto c = (continuous_voxel_storage<bit_t>*)s;
-			if (!c->is_mapped()) {
-				throw std::runtime_error("Storage not mapped");
-			}
-			if (((char*)c->data() < file_.data()) || ((char*)c->data() >= (file_.data() + total_nchunks_ * block_size_))) {
-				throw std::runtime_error("Out of mapped storage range");
-			}
-			chunk_index_.get(i, j, k) = (uint32_t)((char*)c->data() - file_.data());
-		} else {
-			chunk_index_.get(i, j, k) = ((uint64_t) s->encode()) << 32;
-		}
-	}
-};
-
-template <typename T>
-class chunked_voxel_storage : public abstract_chunked_voxel_storage {
-private:
-	abstract_voxel_storage** chunks_;
-	
-	abstract_chunked_voxel_storage* new_with_size(vec_n<3, long> idx, vec_n<3, size_t> numchunks) {
-		return new chunked_voxel_storage(idx, d_, chunk_size_, numchunks);
-	}
-
-public:
-	virtual int value_bits() const { return T::size_in_bits; }
-
-	chunked_voxel_storage(double ox, double oy, double oz, double d, size_t dimx, size_t dimy, size_t dimz, size_t chunk_size)
-		: abstract_chunked_voxel_storage(ox, oy, oz, d, dimx, dimy, dimz, chunk_size)
-		, chunks_(new abstract_voxel_storage*[total_nchunks_] {0})
-	{}
-
-	chunked_voxel_storage(const vec_n<3, long>& grid_offset, double d, size_t chunk_size, const vec_n<3, size_t>& num_chunks)
-		: abstract_chunked_voxel_storage(grid_offset, d, chunk_size, num_chunks)
-		, chunks_(new abstract_voxel_storage*[total_nchunks_] {0}) 
-	{}
-
-	virtual ~chunked_voxel_storage() {
-		for (size_t i = 0; i < total_nchunks_; ++i) {
-			delete chunks_[i];
-		}
-		delete[] chunks_;
-	}
-
-	abstract_voxel_storage* empty_copy() const {
-		auto nc = num_chunks();
-		return new chunked_voxel_storage(grid_offset_, d_, chunk_size_, nc);
-	}
-
-	abstract_voxel_storage* empty_copy_as(voxel_desc_t* fmt) const {
-		auto nc = num_chunks();
-		// @todo some sort of factory or visitor is needed here:
-		if (fmt->get_size_in_bits() == 1) {
-			return new chunked_voxel_storage<bit_t>(grid_offset_, d_, chunk_size_, nc);
-		} else if (fmt->get_size_in_bits() == 8) {
-			return new chunked_voxel_storage<voxel_uint8_t>(grid_offset_, d_, chunk_size_, nc);
-		} else if (fmt->get_size_in_bits() == 32) {
-			return new chunked_voxel_storage<voxel_uint32_t>(grid_offset_, d_, chunk_size_, nc);
-		} else if (fmt->get_size_in_bits() == 64) {
-			return new chunked_voxel_storage<normal_and_curvature_t>(grid_offset_, d_, chunk_size_, nc);
-		} else {
-			throw std::runtime_error("Not implemented");
-		}
-	}
-
-	abstract_voxel_storage* copy(void* location = nullptr) const {
-		auto nc = num_chunks();
-		chunked_voxel_storage* c = new chunked_voxel_storage(grid_offset_, d_, chunk_size_, nc);
-
-		BEGIN_LOOP(size_t(0), nchunksx_, 0U, nchunksy_, 0U, nchunksz_)
-			if (get_chunk(ijk) != nullptr) {
-				c->set_chunk(ijk, get_chunk(ijk)->copy());
-			}
-		END_LOOP;
-
-		return c;
-	}
-
-	abstract_voxel_storage* copy_as(voxel_desc_t* fmt, void* location = nullptr) const {
-		if (fmt->get_size_in_bits() == 1) {
-			
-			auto nc = num_chunks();
-			chunked_voxel_storage<bit_t>* c = new chunked_voxel_storage<bit_t>(grid_offset_, d_, chunk_size_, nc);
-
-			BEGIN_LOOP(size_t(0), nchunksx_, 0U, nchunksy_, 0U, nchunksz_)
-				if (get_chunk(ijk) != nullptr) {
-					c->set_chunk(ijk, get_chunk(ijk)->copy_as(fmt));
-				}
-			END_LOOP;
-
-			return c;
-
-		}
-		else {
-			throw std::runtime_error("Not implemented");
-		}
-	}
-
-	abstract_voxel_storage* get_or_create_chunk(const vec_n<3, size_t>& ijk) {
-		validate_chunk_index(ijk);
-		const size_t& i = ijk.get<0>();
-		const size_t& j = ijk.get<1>();
-		const size_t& k = ijk.get<2>();
-
-		abstract_voxel_storage*& c = chunks_[i + j * nchunksx_ + k * nchunksx_ * nchunksy_];
-		if (c == nullptr) {
-			c = new continuous_voxel_storage<T>(
-				ox_ + i * chunk_size_ * d_, oy_ + j * chunk_size_ * d_, oz_ + k * chunk_size_ * d_,
-				d_, chunk_size_, chunk_size_, chunk_size_);
-		}
-		return c;
-	}
-
-	inline abstract_voxel_storage* get_chunk(const vec_n<3, size_t>& ijk) const final {
-		validate_chunk_index(ijk);
-		const size_t& i = ijk.get<0>();
-		const size_t& j = ijk.get<1>();
-		const size_t& k = ijk.get<2>();
-
-		abstract_voxel_storage*& c = chunks_[i + j * nchunksx_ + k * nchunksx_ * nchunksy_];
-		return c;
-	}
-
-	bool Get(const vec_n<3, size_t>& xyz) const {
-		vec_n<3, size_t> cxyz = xyz / chunk_size_;
-		abstract_voxel_storage* c = get_chunk(cxyz);
-		if (c == nullptr) {
-			return false;
-		}
-		return c->Get(xyz - cxyz * chunk_size_);
-	}
-
-	void Get(const vec_n<3, size_t>& xyz, void* loc) const {
-		vec_n<3, size_t> cxyz = xyz / chunk_size_;
-		abstract_voxel_storage* c = get_chunk(cxyz);
-		if (c == nullptr) {
-			(*(typename T::value_type_non_ref*) loc) = 0;
+			std::memset(loc, 0, (value_bits() + 7) / 8);
 		} else {
 			c->Get(xyz - cxyz * chunk_size_, loc);
 		}
 	}
-	
-	void set_chunk(const vec_n<3, size_t>& ijk, abstract_voxel_storage* s) {
-		validate_chunk_index(ijk); 
+
+	void set_chunk(const vec_n<3, size_t>& ijk, voxel_chunk* s) {
+		validate_chunk_index(ijk);
 		const size_t& i = ijk.get<0>();
 		const size_t& j = ijk.get<1>();
 		const size_t& k = ijk.get<2>();
 
-		chunks_[i + j * nchunksx_ + k * nchunksx_ * nchunksy_] = s;
+		auto& previous = chunks_[i + j * nchunksx_ + k * nchunksx_ * nchunksy_];
+		if (previous != s) delete previous;
+		previous = s;
 	}
 
 	void chunk_extents(const vec_n<3, size_t> ijk, std::array< vec_n<3, size_t>, 2 >& out) {
@@ -2058,42 +726,51 @@ public:
 		return ret;
 	}
 
-	void create_constant(vec_n<3, size_t> c, size_t value) {
-		if (get_chunk(c) != nullptr) {
-			throw std::runtime_error("Invalid");
-		}
-		if (value == 1) {
-			vec_n<3, double> O = vec_n<3, double>(ox_, oy_, oz_) + (c * chunk_size_).template as<double>() * d_;
-			set_chunk(c, new constant_voxel_storage<T>(
-				O.get(0), O.get(1), O.get(2),
-				d_, chunk_size_, chunk_size_, chunk_size_, value));
-		}
-	}
 
-	bool create_plane_primitive(vec_n<3, size_t> c, size_t axis, size_t offset) {
-		if (get_chunk(c) != nullptr) {
-			if (get_chunk(c)->is_explicit()) {
-				throw std::runtime_error("Invalid");
-			}
+    void create_constant(vec_n<3, size_t> c, size_t value) {
+        if (get_chunk(c)) throw std::runtime_error("Chunk already exists");
+        auto O = origin_ + (c * chunk_size_).as<double>() * d_;
+        switch (value_bits()) {
+        case 1: set_chunk(c, new constant_voxel_storage<bit_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); break;
+        case 8: set_chunk(c, new constant_voxel_storage<voxel_uint8_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); break;
+        case 32: set_chunk(c, new constant_voxel_storage<voxel_uint32_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); break;
+        case 64: set_chunk(c, new constant_voxel_storage<normal_and_curvature_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); break;
+        default: throw std::runtime_error("Unsupported voxel format");
+        }
+    }
 
-			planar_voxel_storage<T>* p = (planar_voxel_storage<T>*) get_chunk(c);
-			if (p->axis() != axis) {
-				return false;
-			} else {
-				p->add(offset);
-				return true;
-			}
-		} else {
-			vec_n<3, double> O = vec_n<3, double>(ox_, oy_, oz_) + (c * chunk_size_).template as<double>() * d_;
-			set_chunk(c, new planar_voxel_storage<T>(
-				O.get(0), O.get(1), O.get(2),
-				d_, chunk_size_, chunk_size_, chunk_size_, axis, offset));
-			return true;
-		}
-	}
+
+
+    template <typename T>
+    bool create_plane(vec_n<3, size_t> c, size_t axis, size_t offset) {
+        auto existing = get_chunk(c);
+        if (existing) {
+            auto plane = dynamic_cast<planar_voxel_storage<T>*>(existing);
+            if (!plane || plane->axis() != axis) return false;
+            plane->add(offset);
+        } else {
+            auto O = origin_ + (c * chunk_size_).as<double>() * d_;
+            set_chunk(c, new planar_voxel_storage<T>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, axis, offset));
+        }
+        return true;
+    }
+    bool create_plane_primitive(vec_n<3, size_t> c, size_t axis, size_t offset) {
+        switch (value_bits()) {
+        case 1: return create_plane<bit_t>(c, axis, offset);
+        case 8: return create_plane<voxel_uint8_t>(c, axis, offset);
+        case 32: return create_plane<voxel_uint32_t>(c, axis, offset);
+        case 64: return create_plane<normal_and_curvature_t>(c, axis, offset);
+        default: throw std::runtime_error("Unsupported voxel format");
+        }
+    }
+
 
 	long long unsigned int count() const {
 		long long unsigned int n = 0;
+        if (base_) {
+            for (auto it = const_cast<chunked_voxel_storage*>(this)->begin(); it != const_cast<chunked_voxel_storage*>(this)->end(); ++it) ++n;
+            return n;
+        }
 		const size_t nchunks = nchunksx_ * nchunksy_ * nchunksz_;
 		for (size_t i = 0; i < nchunks; ++i) {
 			if (chunks_[i] != nullptr) {
@@ -2102,141 +779,29 @@ public:
 		}
 		return n;
 	}	
-};
-
-class voxel_region : public regular_voxel_storage {
-private:
-	std::array< vec_n<3, size_t>, 2 > bounds_subset_;
-	regular_voxel_storage* base_;
-
-	voxel_region(const vec_n<3, double>& origin, double d, const vec_n<3, size_t> extents, regular_voxel_storage* base, const std::array< vec_n<3, size_t>, 2 >& bounds)
-		: regular_voxel_storage(
-			origin.get<0>(),
-			origin.get<1>(),
-			origin.get<2>(),
-			d,
-			extents.get<0>(),
-			extents.get<1>(),
-			extents.get<2>())
-		, base_(base)
-		, bounds_subset_(bounds)
-	{}
-public:
-
-	regular_voxel_storage * base() const { return base_; }
-
-	virtual const std::array< vec_n<3, size_t>, 2 >& bounds() const {
-		return bounds_subset_;
-	}
-
-	virtual const std::array< vec_n<3, size_t>, 2 >& original_bounds() const {
-		return base_->bounds();
-	}
-
-	static voxel_region* make(regular_voxel_storage* base_, size_t i, size_t N) {
-		vec_n<3, double> origin = base_->origin();
-		
-		std::array<vec_n<3, size_t>, 2> bounds = base_->bounds();
-		vec_n<3, size_t> extents = bounds[1] - bounds[0];
-		
-		// extents are [0, n), bounds are [0, n] 
-		extents += 1U;
-		
-		size_t extents_x = extents.get<0>();
-		extents_x /= N;
-		origin.get<0>() += i * extents_x * base_->voxel_size();
-		
-		std::array<vec_n<3, size_t>, 2> bounds_subset = bounds;
-		bounds_subset[0] = bounds[0];
-		bounds_subset[0].get<0>() += i * extents_x;
-				
-		if (i == N - 1) {
-			extents_x += extents.get<0>() - (extents_x * N);
-		}
-		extents.get<0>() = extents_x;
-		bounds_subset[1].get<0>() = bounds_subset[0].get<0>() + extents_x - 1;
-
-		// std::cerr << "bounds_subset " << bounds_subset[0].format() << " - " << bounds_subset[1].format() << std::endl;
-
-		return new voxel_region(origin, base_->voxel_size(), extents, base_, bounds_subset);
-	}
-	
-	virtual void write(file_part, std::ostream&) {
-		throw std::runtime_error("not implemented");
-	}
-
-	virtual bool Get(const vec_n<3, size_t>& xyz) const {
-		return base_->Get(xyz);
-	}
-
-	virtual void Get(const vec_n<3, size_t>& xyz, void* loc) const {
-		return base_->Get(xyz, loc);
-	}
-
-	abstract_voxel_storage* inverted(void* location = nullptr) const {
-		throw std::runtime_error("Not implemented");
-	}
-
-	virtual void Set(const vec_n<3, size_t>&) {
-		throw std::runtime_error("not implemented");
-	}
-
-	virtual void Set(const vec_n<3, size_t>&, void*) {
-		throw std::runtime_error("not implemented");
-	}
-
-	abstract_voxel_storage* boolean_union(const abstract_voxel_storage* other) {
-		throw std::runtime_error("not implemented");
-	}
-
-	abstract_voxel_storage* boolean_subtraction(const abstract_voxel_storage* other) {
-		throw std::runtime_error("not implemented");
-	}
-
-	abstract_voxel_storage* boolean_intersection(const abstract_voxel_storage* other) {
-		throw std::runtime_error("not implemented");
-	}
-
-	void boolean_union_inplace(const abstract_voxel_storage* other_) {
-		throw std::runtime_error("not implemented");
-	}
-
-	void boolean_subtraction_inplace(const abstract_voxel_storage* other_) {
-		throw std::runtime_error("not implemented");
-	}
-
-	void boolean_intersection_inplace(const abstract_voxel_storage* other_) {
-		throw std::runtime_error("not implemented");
-	}
-
-	virtual abstract_voxel_storage* make_explicit(void* location = nullptr) const {
-		throw std::runtime_error("not implemented");
-	}
-
-	// @todo are these correctly implemented?
-	virtual abstract_voxel_storage* empty_copy() const { return base_->empty_copy(); }
-	virtual abstract_voxel_storage* copy(void* location = nullptr) const { return base_->copy(); }
-
-	virtual abstract_voxel_storage* empty_copy_as(voxel_desc_t* fmt) const { throw std::runtime_error("Not implemented"); }
-	virtual abstract_voxel_storage* copy_as(voxel_desc_t* fmt, void* location = nullptr) const { throw std::runtime_error("Not implemented"); }
-
-	virtual long long unsigned int count() const {
-		unsigned long long n = 0;
-		size_t i0, j0, k0, i1, j1, k1;
-		bounds()[0].tie(i0, j0, k0);
-		bounds()[1].tie(i1, j1, k1);
-
-		BEGIN_LOOP_I(i0, i1, j0, j1, k0, k1) 
-			if (Get(ijk)) {
+	size_t ray_intersect_n(const vec_n<3, size_t>& pos, const vec_n<3, size_t>& dir) {
+		// @todo implement more efficiently for subtypes
+		vec_n<3, size_t> p = pos;
+		auto& e = bounds();
+		size_t n = 0;
+		while (true) {
+			if (Get(p)) {
 				n += 1;
 			}
-		END_LOOP;
-
+			p += dir;
+			if ((p > e[1]).any()) {
+				break;
+			}
+			if ((p < e[0]).any()) {
+				break;
+			}
+		}
 		return n;
 	}
+
 };
 
-regular_voxel_storage* storage_for(std::array< vec_n<3, double>, 2 >& bounds, size_t max_extents = 1024U, size_t padding = 0U, size_t chunk_size = 64U);
+chunked_voxel_storage* storage_for(std::array< vec_n<3, double>, 2 >& bounds, size_t max_extents = 1024U, size_t padding = 0U, size_t chunk_size = 64U);
 
 namespace {
 	bool equal_pointed_to(int w, void* a, void* b) {

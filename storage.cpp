@@ -4,7 +4,7 @@
 #include <map>
 #include <array>
 
-set_voxel_iterator::set_voxel_iterator(regular_voxel_storage* storage, vec_n<3, size_t> current)
+set_voxel_iterator::set_voxel_iterator(chunked_voxel_storage* storage, vec_n<3, size_t> current)
 	: storage_(storage)
 	, current_(current)
 	, bounds_(storage->bounds()) {}
@@ -65,12 +65,12 @@ void* set_voxel_iterator::neighbour_value(const vec_n<3, long>& d, void* val) co
 	return val;
 }
 
-void regular_voxel_storage::obj_export(std::ostream& fs, bool with_components, bool use_value, bool with_vertex_normals) {
+void chunked_voxel_storage::obj_export(std::ostream& fs, bool with_components, bool use_value, bool with_vertex_normals) {
 	obj_export_helper helper(fs);
 	obj_export(helper, with_components, use_value, with_vertex_normals);
 }
 
-void regular_voxel_storage::obj_export(obj_export_helper& obj, bool with_components, bool use_value, bool with_vertex_normals) {
+void chunked_voxel_storage::obj_export(obj_export_helper& obj, bool with_components, bool use_value, bool with_vertex_normals) {
 	std::ostream& fs = *obj.stream;
 
 	// Take care to only emit normals once, even though it does not really affect file integrity
@@ -88,7 +88,7 @@ void regular_voxel_storage::obj_export(obj_export_helper& obj, bool with_compone
 	
 	if (with_components && !use_value) {
 		size_t counter = 0;
-		connected_components(this, [&obj, &fs, &counter, use_value, with_vertex_normals](regular_voxel_storage* component) {
+		connected_components(this, [&obj, &fs, &counter, use_value, with_vertex_normals](chunked_voxel_storage* component) {
 			fs << "g component" << (counter++) << "\n";
 			component->obj_export(obj, false, use_value, with_vertex_normals);
 		});
@@ -239,7 +239,7 @@ void regular_voxel_storage::obj_export(obj_export_helper& obj, bool with_compone
 	nv += vertex_map.size();
 }
 
-regular_voxel_storage* storage_for(std::array< vec_n<3, double>, 2 >& bounds, size_t max_extents, size_t padding, size_t chunk_size) {
+chunked_voxel_storage* storage_for(std::array< vec_n<3, double>, 2 >& bounds, size_t max_extents, size_t padding, size_t chunk_size) {
 	auto bounds_size = bounds[1] - bounds[0];
 	auto voxel_size = (bounds_size / (double)max_extents).max_element();
 	auto extents = (bounds_size / voxel_size).ceil().as<size_t>();
@@ -250,5 +250,5 @@ regular_voxel_storage* storage_for(std::array< vec_n<3, double>, 2 >& bounds, si
 	(bounds[0] - (padding*voxel_size)).tie(x1, y1, z1);
 	(extents + 2 * padding).tie(nx, ny, nz);
 
-	return new chunked_voxel_storage<bit_t>(x1, y1, z1, voxel_size, nx, ny, nz, chunk_size);
+	return new chunked_voxel_storage(x1, y1, z1, voxel_size, nx, ny, nz, chunk_size);
 }

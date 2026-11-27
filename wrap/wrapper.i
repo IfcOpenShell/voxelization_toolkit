@@ -11,7 +11,7 @@
 %exception {
 	try {
 		$action
-	} catch(const std::runtime_error& e) {
+	} catch(const std::exception& e) {
 		SWIG_exception(SWIG_RuntimeError, e.what());
 	} catch(...) {
 		SWIG_exception(SWIG_RuntimeError, "An unknown error occurred");
@@ -29,10 +29,10 @@
 	}
 }
 
-%typemap(out) std::vector<abstract_voxel_storage*> {
+%typemap(out) std::vector<chunked_voxel_storage*> {
     $result = PyTuple_New($1.size());
 	for (unsigned i = 0; i < $1.size(); ++i) {
-		PyTuple_SetItem($result, i, SWIG_NewPointerObj(SWIG_as_voidptr(((std::vector<abstract_voxel_storage*>&)result)[i]), SWIGTYPE_p_abstract_voxel_storage, 0));
+		PyTuple_SetItem($result, i, SWIG_NewPointerObj(SWIG_as_voidptr(((std::vector<chunked_voxel_storage*>&)result)[i]), SWIGTYPE_p_chunked_voxel_storage, 0));
 	}
 }
 
@@ -40,16 +40,16 @@
     $result = PyBytes_FromStringAndSize((char* const)$1.first, $1.second);
 }
 
-%extend abstract_voxel_storage {
-	std::vector<abstract_voxel_storage*> components() const {
-		std::vector<abstract_voxel_storage*> comps;
-		connected_components((regular_voxel_storage*)$self, [&comps](regular_voxel_storage* c) {
+%extend chunked_voxel_storage {
+	std::vector<chunked_voxel_storage*> components() const {
+		std::vector<chunked_voxel_storage*> comps;
+		connected_components((chunked_voxel_storage*)$self, [&comps](chunked_voxel_storage* c) {
 			comps.push_back(c->copy());
 		});
 		return comps;
 	}
 	PyObject* get(long i, long j, long k) const {
-		auto acvs_voxels = dynamic_cast<abstract_chunked_voxel_storage const*>($self);
+		auto acvs_voxels = $self;
 		if (!acvs_voxels) {
 			throw std::runtime_error("Unsupported storage");
 		}
@@ -93,7 +93,7 @@
 		}
 	}
 	std::pair<void*, size_t> get_domain_buffer() const {
-		auto acvs_voxels = dynamic_cast<abstract_chunked_voxel_storage const*>($self);
+		auto acvs_voxels = $self;
 		if (!acvs_voxels) {
 			throw std::runtime_error("Unsupported");
 		}
@@ -144,7 +144,7 @@
         return { data, num_elements * elem_size_bytes };
 	}
 	PyObject* get_domain() const {
-		auto acvs_voxels = dynamic_cast<abstract_chunked_voxel_storage const*>($self);
+		auto acvs_voxels = $self;
 		if (!acvs_voxels) {
 			throw std::runtime_error("Unsupported");
 		}
@@ -161,14 +161,14 @@
 				PyObject* kdim = PyTuple_New(extents.get<2>());
 				PyTuple_SetItem(jdim, j, kdim);
 				for (long k = 0; k < extents.get<2>(); ++k) {
-					PyTuple_SetItem(kdim, k, abstract_voxel_storage_get__SWIG_0($self, i + oi, j + oj, k + ok));
+					PyTuple_SetItem(kdim, k, chunked_voxel_storage_get__SWIG_0($self, i + oi, j + oj, k + ok));
 				}
 			}
 		}
 		return idim;
 	}
 	bool set(long i, long j, long k, PyObject* v) {
-		auto acvs_voxels = dynamic_cast<abstract_chunked_voxel_storage const*>($self);
+		auto acvs_voxels = $self;
 		if (!acvs_voxels) {
 			throw std::runtime_error("Unsupported storage");
 		}
@@ -185,7 +185,7 @@
 		return false;
 	}
 	PyObject* get(double x, double y, double z) const {
-		auto acvs_voxels = dynamic_cast<abstract_chunked_voxel_storage const*>($self);
+		auto acvs_voxels = $self;
 		if (!acvs_voxels) {
 			throw std::runtime_error("Unsupported");
 		}
@@ -194,10 +194,10 @@
 		$self->GetVoxelX(x, i);
 		$self->GetVoxelX(y, j);
 		$self->GetVoxelX(z, k);
-		return abstract_voxel_storage_get__SWIG_0($self, i + offs.get<0>(), j + offs.get<1>(), k + offs.get<2>());
+		return chunked_voxel_storage_get__SWIG_0($self, i + offs.get<0>(), j + offs.get<1>(), k + offs.get<2>());
 	}
 	std::array< vec_n<3, long>, 2 > world_bounds() const {
-		auto acvs_voxels = dynamic_cast<abstract_chunked_voxel_storage const*>($self);
+		auto acvs_voxels = $self;
 		if (!acvs_voxels) {
 			throw std::runtime_error("Unsupported");
 		}
@@ -207,9 +207,9 @@
 	}
 }
 
-%newobject abstract_voxel_storage::boolean_union;
-%newobject abstract_voxel_storage::boolean_subtraction;
-%newobject abstract_voxel_storage::boolean_intersection;
+%newobject chunked_voxel_storage::boolean_union;
+%newobject chunked_voxel_storage::boolean_subtraction;
+%newobject chunked_voxel_storage::boolean_intersection;
 
 %include "storage.h"
 
@@ -248,11 +248,11 @@ void populate_scope(scope_map& scope, const argument_spec& spec, PyObject* obj) 
 		scope[spec.name] = new geometry_collection_t{ {{nullptr, 0}, comp} };
 	} else if (type_opts.find("voxels") != type_opts.end()) {
 		void* argp1;
-		auto res1 = SWIG_ConvertPtr(obj, &argp1, SWIGTYPE_p_abstract_voxel_storage, 0);
+		auto res1 = SWIG_ConvertPtr(obj, &argp1, SWIGTYPE_p_chunked_voxel_storage, 0);
 		if (!SWIG_IsOK(res1)) {
 			throw std::runtime_error("Argument type mismatch for argument '" + spec.name + "' of type '" + spec.type + "'");
 		}
-		auto value = reinterpret_cast<abstract_voxel_storage*>(argp1);
+		auto value = reinterpret_cast<chunked_voxel_storage*>(argp1);
 		scope[spec.name] = value;
 	} else if (type_opts.find("sequence") != type_opts.end()) {
 		throw std::runtime_error("Not supported");
@@ -271,8 +271,8 @@ void populate_scope(scope_map& scope, const argument_spec& spec, PyObject* obj) 
         $result = PyFloat_FromDouble(*val);
     } else if (const std::string* val = get_value_opt_<std::string>($1)) {
         $result = PyUnicode_FromString(val->c_str());
-    } else if (abstract_voxel_storage*const* val = get_value_opt_<abstract_voxel_storage*>($1)) {
-		$result = SWIG_NewPointerObj(SWIG_as_voidptr(*val), SWIGTYPE_p_abstract_voxel_storage, SWIG_POINTER_OWN);
+    } else if (chunked_voxel_storage*const* val = get_value_opt_<chunked_voxel_storage*>($1)) {
+		$result = SWIG_NewPointerObj(SWIG_as_voidptr(*val), SWIGTYPE_p_chunked_voxel_storage, SWIG_POINTER_OWN);
 	} else if ($1.which() == 0) {
 		Py_INCREF(Py_None);
 		$result = Py_None;
@@ -301,7 +301,7 @@ symbol_value run_(const std::string& name, PyObject *args, PyObject *kwargs, con
 		scope = ctx->scope;
 	}
 
-	voxel_operation* op = voxel_operation_map::create(name);
+	std::unique_ptr<voxel_operation_entry> op(voxel_operation_map::create(name));
 	op->silent = silent;
 
 	// Process positional arguments
@@ -328,7 +328,6 @@ symbol_value run_(const std::string& name, PyObject *args, PyObject *kwargs, con
 	}
 
 	auto r = op->invoke(scope);
-	delete op;
 	return r;
 }
 

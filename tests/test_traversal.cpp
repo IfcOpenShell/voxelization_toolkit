@@ -6,7 +6,7 @@
 #include <gtest/gtest.h>
 
 TEST(Traversal, Outmost) {
-	auto storage = new chunked_voxel_storage<bit_t>(0., 0., 0., 0.1, 10, 10, 10, 10);
+	auto storage = new chunked_voxel_storage(0., 0., 0., 0.1, 10, 10, 10, 10);
 
 	for (size_t i = 2; i < 7; ++i) {
 		for (size_t j = 2; j < 7; ++j) {
@@ -38,7 +38,7 @@ TEST(Traversal, Outmost) {
 }
 
 TEST(Traversal, MaxDepth) {
-	auto storage = new chunked_voxel_storage<bit_t>(0., 0., 0., 0.1, 10, 10, 10, 10);
+	auto storage = new chunked_voxel_storage(0., 0., 0., 0.1, 10, 10, 10, 10);
 
 	for (int i = 2; i < 7; ++i) {
 		for (int j = 2; j < 7; ++j) {

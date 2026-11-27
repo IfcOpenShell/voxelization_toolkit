@@ -4,7 +4,7 @@
 #include "../voxec.h"
 
 #include <gtest/gtest.h>
-#include <boost/filesystem.hpp>
+#include <filesystem>
 
 #ifdef WIN32
 #define DIRSEP "\\"
@@ -34,7 +34,7 @@ TEST(Assert, Integer) {
 	std::vector<statement_or_function_def> tree;
 	phrase_parse(first, last, parser, blank, tree);
 
-	boost::filesystem::current_path(boost::filesystem::path("..") / "tests" / "fixtures");
+	std::filesystem::current_path(std::filesystem::path("..") / "tests" / "fixtures");
 	run(tree, 0.5, 1);
 }
 

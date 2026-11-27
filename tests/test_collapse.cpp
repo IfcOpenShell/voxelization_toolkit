@@ -5,7 +5,7 @@
 
 TEST(SweepAndCollapse, Same) {
 	// Collapse and Sweep should be each other's reverse
-	auto storage = new chunked_voxel_storage<bit_t>(0., 0., 0., 0.1, 100, 100, 100, 32);
+	auto storage = new chunked_voxel_storage(0., 0., 0., 0.1, 100, 100, 100, 32);
 	auto loc = make_vec<size_t>(1U, 1U, 1U);
 	storage->Set(loc);
 	

@@ -5,10 +5,10 @@
 
 class collapse {
 public:
-	abstract_voxel_storage* until = nullptr;
+	chunked_voxel_storage* until = nullptr;
 	boost::optional<int> max_depth;
 
-	regular_voxel_storage* operator()(abstract_voxel_storage* storage, int dx, int dy, int dz) {
+	chunked_voxel_storage* operator()(chunked_voxel_storage* storage, int dx, int dy, int dz) {
 		int d[3] = { dx, dy, dz };
 		int nonzero = 0;
 		int D = -1;
@@ -23,7 +23,7 @@ public:
 			throw std::runtime_error("Only collapse over negative Z is implemented");
 		}
 
-		regular_voxel_storage* collapsed = (regular_voxel_storage*)storage->empty_copy();
+		chunked_voxel_storage* collapsed = storage->empty_copy();
 		auto bounds = storage->bounds();
 
 		size_t i0, j0, k0, i1, j1, k1;
@@ -56,10 +56,10 @@ public:
 // @todo merge with above
 class collapse_count {
 public:
-	abstract_voxel_storage* until = nullptr;
+	chunked_voxel_storage* until = nullptr;
 	boost::optional<int> max_depth;
 
-	regular_voxel_storage* operator()(abstract_voxel_storage* storage, int dx, int dy, int dz) {
+	chunked_voxel_storage* operator()(chunked_voxel_storage* storage, int dx, int dy, int dz) {
 		int d[3] = { dx, dy, dz };
 		int nonzero = 0;
 		int D = -1;
@@ -76,7 +76,7 @@ public:
 
 		// @todo maybe create some static instances of these types, or in a map?
 		voxel_uint32_t vut;
-		regular_voxel_storage* collapsed = (regular_voxel_storage*)storage->empty_copy_as(&vut);
+		chunked_voxel_storage* collapsed = storage->empty_copy_as(&vut);
 		auto bounds = storage->bounds();
 
 		size_t i0, j0, k0, i1, j1, k1;

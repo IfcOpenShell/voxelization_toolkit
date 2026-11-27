@@ -3,6 +3,7 @@
 
 #include "storage.h"
 #include "polyfill.h"
+#include "triangle_voxelizer.h"
 
 #include <TopoDS_Face.hxx>
 #include <TopLoc_Location.hxx>
@@ -18,16 +19,19 @@
 #include <algorithm>
 #include <exception>
 
+template <typename Storage = chunked_voxel_storage>
 class voxelizer {
 private:
 	const TopoDS_Shape& shape_;
-	regular_voxel_storage* ds_;
+	Storage* ds_;
 	double eps_;
 
 	bool generate_primitives_, use_scanline_;
+	voxelizer_options options_;
 public:
-	voxelizer(const TopoDS_Shape& shape, regular_voxel_storage* ds, bool generate_primitives = true, bool use_scanline = true)
-		: shape_(shape), ds_(ds), eps_(0.), generate_primitives_(generate_primitives), use_scanline_(use_scanline) {}
+	voxelizer(const TopoDS_Shape& shape, Storage* ds, bool generate_primitives = true, bool use_scanline = true,
+              const voxelizer_options& options = {})
+		: shape_(shape), ds_(ds), eps_(0.), generate_primitives_(generate_primitives), use_scanline_(use_scanline), options_(options) {}
 
 	double& epsilon() { return eps_; }
 
@@ -48,8 +52,7 @@ public:
 				xyzs.push_back(xyz);
 			}
 
-			const Poly_Array1OfTriangle& triangles = tri->Triangles();
-			for (int i = 1; i <= triangles.Length(); ++i) {
+			for (int i = 1; i <= tri->NbTriangles(); ++i) {
 
 				double boxcenter[3];
 				double boxhalfsize[3] = { ds_->voxel_size() / 2. + eps_ ,  ds_->voxel_size() / 2. + eps_ ,  ds_->voxel_size() / 2. + eps_ };
@@ -57,8 +60,8 @@ public:
 
 				int n123[3];
 				if (face.Orientation() == TopAbs_REVERSED)
-					triangles(i).Get(n123[2], n123[1], n123[0]);
-				else triangles(i).Get(n123[0], n123[1], n123[2]);
+					tri->Triangle(i).Get(n123[2], n123[1], n123[0]);
+				else tri->Triangle(i).Get(n123[0], n123[1], n123[2]);
 
 				typedef std::array<double, 3> ijk_t;
 				ijk_t ijks[3];
@@ -113,7 +116,7 @@ public:
 				if (bounds[1][2] > ds_->GetNbZ()) bounds[1][2] = ds_->GetNbZ();
 
 				BEGIN_LOOP(bounds[0][0], bounds[1][0], bounds[0][1], bounds[1][1], bounds[0][2], bounds[1][2])
-					ds_->GetCenter(ijk.get<0>(), ijk.get<1>(), ijk.get<2>(), boxcenter[0], boxcenter[1], boxcenter[2]);
+					ds_->GetCenter(ijk.template get<0>(), ijk.template get<1>(), ijk.template get<2>(), boxcenter[0], boxcenter[1], boxcenter[2]);
 					if (ds_->Get(ijk)) {
 						continue;
 					}
@@ -192,7 +195,7 @@ public:
 		size_t fixed;
 
 		auto ds_extents = ds_->extents();
-		std::vector<size_t> extents{ ds_extents.get<0>(), ds_extents.get<1>(), ds_extents.get<2>() };
+		std::vector<size_t> extents{ ds_extents.template get<0>(), ds_extents.template get<1>(), ds_extents.template get<2>() };
 		extents.erase(extents.begin() + d_idx);
 
 		for (; exp.More(); exp.Next()) {
@@ -204,7 +207,7 @@ public:
 			ds_->GetVoxelY(y, ijk[1]);
 			ds_->GetVoxelZ(z, ijk[2]);
 
-			if (ijk[0] > ds_extents.get<0>() || ijk[1] > ds_extents.get<1>() || ijk[2] > ds_extents.get<2>()) {
+			if (ijk[0] > ds_extents.template get<0>() || ijk[1] > ds_extents.template get<1>() || ijk[2] > ds_extents.template get<2>()) {
 				std::cout << 1;
 			}
 
@@ -239,7 +242,7 @@ public:
 		memset(spans, 0, sizeof(std::vector<span_collection>*) * num_y_spans);
 
 		struct fill_data {
-			abstract_voxel_storage* voxels;
+			Storage* voxels;
 			std::vector<span_collection>** spans;
 			size_t xmin, xmax, ymin, ymax, ymin2;
 			int fixed_dimension;
@@ -287,7 +290,7 @@ public:
 
 		vec_n<3, size_t> max_cs;
 		// size_t max_cs_x, max_cs_y, max_cs_z;
-		bool* as_prim;
+		bool* as_prim = nullptr;
 
 		auto stored_as_prim = [&](const vec_n<3, size_t>& c) {
 			if ((c >= max_cs).any()) {
@@ -320,7 +323,7 @@ public:
 				}
 			}
 
-			chunked_voxel_storage<bit_t>* cds = (chunked_voxel_storage<bit_t>*) ds_;
+			Storage* cds = ds_;
 			auto cs = cds->empty_chunks_in(range, d_idx);
 			std::array< vec_n<3, size_t>, 2 > cext;
 			std::array<size_t, 2> c1_2d, c2_2d;
@@ -404,7 +407,7 @@ public:
 						bool stored = generate_primitives_;
 						auto d3 = d2_to_voxel(x, sp.y);
 						if (stored) {
-							chunked_voxel_storage<bit_t>* cds = (chunked_voxel_storage<bit_t>*) ds_;
+							Storage* cds = ds_;
 							auto chunk = d3 / cds->chunk_size();
 							stored = stored_as_prim(chunk);
 						}
@@ -421,9 +424,16 @@ public:
 		}
 
 		delete[] spans;
+        delete[] as_prim;
 	}
 
 	void Convert() {
+        if (options_.algorithm == voxelizer_algorithm::two_pass) {
+            std::vector<voxel_triangle> triangles;
+            append_voxel_triangles(shape_, triangles);
+            triangle_voxelizer(options_).Convert(triangles, *ds_, eps_);
+            return;
+        }
 		for (TopExp_Explorer exp(shape_, TopAbs_FACE); exp.More(); exp.Next()) {
 			TopoDS_Face face = TopoDS::Face(exp.Current());
 			if (use_scanline_ && is_ortho_polygon(face)) {

@@ -3,7 +3,7 @@
 #include <gtest/gtest.h>
 
 TEST(Keep, Neighbours) {
-	auto storage = new chunked_voxel_storage<bit_t>(0., 0., 0., 0.1, 8, 8, 8, 8);
+	auto storage = new chunked_voxel_storage(0., 0., 0., 0.1, 8, 8, 8, 8);
 
 	for (int i = 1; i <= 3; ++i) {
 		for (int j = 1; j <= 3; ++j) {
@@ -29,7 +29,7 @@ TEST(Keep, Neighbours) {
 			arguments["connectivity"] = v;
 		}
 		
-		auto result = (regular_voxel_storage*)boost::get<abstract_voxel_storage*>(keep.invoke(arguments));
+		auto result = boost::get<chunked_voxel_storage*>(keep.invoke(arguments));
 		ASSERT_EQ(result->count(), 1);
 	}
 
@@ -49,7 +49,7 @@ TEST(Keep, Neighbours) {
 			arguments["connectivity"] = v;
 		}
 
-		auto result = (regular_voxel_storage*)boost::get<abstract_voxel_storage*>(keep.invoke(arguments));
+		auto result = boost::get<chunked_voxel_storage*>(keep.invoke(arguments));
 		ASSERT_EQ(result->count(), 1);
 	}
 
@@ -69,7 +69,7 @@ TEST(Keep, Neighbours) {
 			arguments["connectivity"] = v;
 		}
 
-		auto result = (regular_voxel_storage*)boost::get<abstract_voxel_storage*>(keep.invoke(arguments));
+		auto result = boost::get<chunked_voxel_storage*>(keep.invoke(arguments));
 		ASSERT_EQ(result->count(), 7);
 	}
 }

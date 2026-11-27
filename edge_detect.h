@@ -38,8 +38,6 @@ public:
 		application_progress_callback = cb;
 	}
 
-	virtual regular_voxel_storage* operator()(regular_voxel_storage*) = 0;
-	virtual ~post_process() {}
 };
 
 // A threaded post process is a special kind of post process that can be parallelized
@@ -55,11 +53,14 @@ public:
 		: n_(n > 0 ? n : std::thread::hardware_concurrency())
 	{}
 
-	regular_voxel_storage* operator()(regular_voxel_storage* storage) {
+	chunked_voxel_storage* operator()(chunked_voxel_storage* storage) {
+		if (storage->count() == 0) return storage->empty_copy();
+		const auto bounds = storage->bounds();
+		n_ = std::max<size_t>(1, std::min(n_, bounds[1].get(0) - bounds[0].get(0) + 1));
 		progress_writer p(typeid(T).name(), silent);
 		
 		std::vector<std::thread> ts;
-		std::vector<regular_voxel_storage*> results(n_);
+		std::vector<chunked_voxel_storage*> results(n_);
 		ts.reserve(n_);
 		auto progress = p.thread(n_);
 		progress.application_progress_callback = application_progress_callback;
@@ -77,18 +78,15 @@ public:
 			results[0] = t(storage);
 		} else {
 			// Create regions
-			std::vector<voxel_region*> regions;
+			std::vector<chunked_voxel_storage*> regions;
 			regions.reserve(n_);
 			for (size_t i = 0; i < n_; ++i) {
-				regions.push_back(voxel_region::make(storage, i, n_));
+				regions.push_back(chunked_voxel_storage::make(storage, i, n_));
 				// std::cerr << "region " << i << " " << regions.back()->bounds()[0].format() << " - " << regions.back()->bounds()[1].format() << std::endl;
 				// std::cerr << "         count " << regions.back()->count() << std::endl;
 			}
 
-			auto is_chunked = dynamic_cast<abstract_chunked_voxel_storage*>(storage);
-			if (is_chunked) {
-				is_chunked->lock_bounds();
-			}
+			storage->lock_bounds();
 
 			// Launch threads
 			for (size_t i = 0; i < n_; ++i) {
@@ -97,7 +95,7 @@ public:
 					t.set_progress_callback(std::function<void(int)>([&progress, i](int p) {
 						progress(i, p);
 					}));
-					// @todo: on nix we sometimes get an empty result back. Is this due to the mutable bounds_ in abstract abstract_voxel_storage?
+					// @todo: on nix we sometimes get an empty result back. Is this due to the mutable bounds_ in abstract chunked_voxel_storage?
 					results[i] = t(regions[i]);
 				}));
 			}
@@ -107,14 +105,13 @@ public:
 				jt->join();
 			}
 
-			if (is_chunked) {
-				is_chunked->unlock_bounds();
-			}
+			storage->unlock_bounds();
+			for (auto region : regions) delete region;
 		}
 
 		// std::cerr << std::endl;
 
-		regular_voxel_storage* first = 0;
+		chunked_voxel_storage* first = 0;
 		for (auto jt = results.begin(); jt != results.end(); ++jt) {
 			if (*jt) {
 				if (first == 0) {
@@ -141,8 +138,8 @@ public:
 
 class edge_detect : public post_process {
 private:
-	regular_voxel_storage* storage_;
-	regular_voxel_storage* output_;
+	chunked_voxel_storage* storage_;
+	chunked_voxel_storage* output_;
 	bool* empty_chunks_;
 	size_t chunk_size_;
 	vec_n<3, size_t> num_chunks_;
@@ -166,14 +163,14 @@ private:
 		return storage_->Get(pos);
 	}
 
-	void init_(regular_voxel_storage* storage) {
+	void init_(chunked_voxel_storage* storage) {
 		storage_ = storage;
-		output_ = (regular_voxel_storage*)storage_->empty_copy();
+		output_ = storage_->empty_copy();
 		extents_ = storage->bounds();
 
-		chunked_voxel_storage<bit_t>* cvs;
+		chunked_voxel_storage* cvs;
 		
-		if ((cvs = dynamic_cast<chunked_voxel_storage<bit_t>*>(storage))) {
+		if ((cvs = storage)) {
 			chunk_size_ = cvs->chunk_size();
 			num_chunks_ = storage_->extents().ceil_div(chunk_size_);
 			size_t n = num_chunks_.get<0>() * num_chunks_.get<1>() * num_chunks_.get<2>();
@@ -201,7 +198,7 @@ public:
 		delete[] empty_chunks_;
 	}
 
-	regular_voxel_storage* operator()(regular_voxel_storage* storage) {
+	chunked_voxel_storage* operator()(chunked_voxel_storage* storage) {
 		init_(storage);
 
 		size_t i0, i1, j0, j1, k0, k1;

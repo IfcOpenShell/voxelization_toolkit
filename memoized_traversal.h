@@ -31,14 +31,14 @@ namespace std {
 class memoized_traversal {
 	// use 6-connectedness for commutativity
 	LRUCache<std::pair<vec_n<3, size_t>, size_t>, std::set<std::array<size_t, 3>>> cache_;
-	regular_voxel_storage* storage_;
-	regular_voxel_storage* visited_;
+	chunked_voxel_storage* storage_;
+	chunked_voxel_storage* visited_;
 
 public:
 	size_t cache_hits = 0;
 	size_t cache_misses = 0;
 
-	memoized_traversal(regular_voxel_storage* storage, size_t capacity)
+	memoized_traversal(chunked_voxel_storage* storage, size_t capacity)
 		: cache_(capacity)
 		, storage_(storage)
 		, visited_(nullptr)
@@ -48,7 +48,7 @@ public:
 
 	void clear() {
 		delete visited_;
-		visited_ = (regular_voxel_storage*)storage_->empty_copy();
+		visited_ = storage_->empty_copy();
 	}
 
 	void operator()(const vec_n<3, size_t>& cur, size_t d, size_t neighbourhood_size, std::set<std::array<size_t, 3>>& out) {
@@ -97,14 +97,14 @@ public:
 class memoized_traversal {
 	// use 6-connectedness for commutativity
 	LRUCache<std::pair<vec_n<3, size_t>, size_t>, std::vector<vec_n<3, size_t>>> cache_;
-	regular_voxel_storage* storage_;
-	regular_voxel_storage* visited_;
+	chunked_voxel_storage* storage_;
+	chunked_voxel_storage* visited_;
 
 public:
 	size_t cache_hits = 0;
 	size_t cache_misses = 0;
 
-	memoized_traversal(regular_voxel_storage* storage, size_t capacity)
+	memoized_traversal(chunked_voxel_storage* storage, size_t capacity)
 		: cache_(capacity)
 		, storage_(storage)
 		, visited_(nullptr)
@@ -116,7 +116,7 @@ public:
 	}
 
 	void operator()(const vec_n<3, size_t>& cur, size_t d, std::unordered_map<vec_n<3, size_t>, size_t>& out, size_t doff = 0) {
-		visited_ = (regular_voxel_storage*)storage_->empty_copy();
+		visited_ = storage_->empty_copy();
 
 		std::deque<std::pair<vec_n<3, size_t>, size_t>> queue = { { cur, 0} };
 
@@ -203,10 +203,10 @@ public:
 	using set_type = std::unordered_set<vec_with_hash>;
 private:
 	std::unordered_map<vec_with_hash, set_type> neighbour_map;
-	regular_voxel_storage* storage_;
+	chunked_voxel_storage* storage_;
 
 public:
-	squaring_traversal(regular_voxel_storage* storage)
+	squaring_traversal(chunked_voxel_storage* storage)
 		: storage_(storage)
 	{
 		for (auto ijk : *storage) {
