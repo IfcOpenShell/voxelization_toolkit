@@ -1,3 +1,5 @@
 # Preserve executable shell syntax when Docker builds from a Windows checkout.
 docker/**/*.sh text eol=lf
 docker/**/Dockerfile text eol=lf
+wasm/**/*.sh text eol=lf
+wasm/*.sh text eol=lf

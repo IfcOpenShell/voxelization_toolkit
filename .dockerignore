@@ -3,3 +3,5 @@ build
 IfcOpenShell
 *.log
 __pycache__
+wasm/node_modules
+wasm/dist

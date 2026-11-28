@@ -1,0 +1,62 @@
+name: Native WASM commands
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '**.cpp'
+      - '**.h'
+      - '**/CMakeLists.txt'
+      - 'cmake/**'
+      - 'wasm/**'
+      - 'docker/wasm/**'
+      - '.dockerignore'
+      - '.gitattributes'
+      - '.github/workflows/build_wasm.yml'
+permissions:
+  contents: read
+jobs:
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: wasm/package-lock.json
+      - name: Read pinned Emscripten version
+        id: versions
+        run: echo "emsdk=$(node -p 'JSON.parse(require("fs").readFileSync("wasm/sources.lock.json")).emsdk.version')" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build C++ commands without IfcOpenShell
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/wasm/Dockerfile
+          target: artifacts
+          build-args: EMSDK_VERSION=${{ steps.versions.outputs.emsdk }}
+          outputs: type=local,dest=build/wasm-artifacts
+          cache-from: type=gha,scope=voxel-wasm
+          cache-to: type=gha,scope=voxel-wasm,mode=max
+      - name: Verify and stage generated artifacts
+        working-directory: wasm
+        run: |
+          test -s ../build/wasm-artifacts/voxec_wasm.mjs
+          test -s ../build/wasm-artifacts/voxec_wasm.wasm
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run stage
+      - name: Test compiled WASM with Vitest
+        working-directory: wasm
+        run: npm test -- --reporter=default --reporter=junit --outputFile=../build/wasm-artifacts/vitest.xml
+      - name: Package JavaScript, declarations and WASM
+        working-directory: wasm
+        run: npm pack --pack-destination ../build/wasm-artifacts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voxec-wasm
+          path: build/wasm-artifacts
+          if-no-files-found: warn
