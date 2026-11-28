@@ -16,6 +16,7 @@ voxel_operation_map::map_t& voxel_operation_map::map() {
 		m.insert(std::make_pair(std::string("create_geometry"), &instantiate<op_create_geometry<chunked_voxel_storage>>));
 #endif
 		m.insert(std::make_pair(std::string("voxelize"), &instantiate<op_voxelize<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("voxelize_indexed"), &instantiate<op_voxelize_indexed<chunked_voxel_storage>>));
 		// m.insert(std::make_pair(std::string("voxelize_ids"), &instantiate<op_voxelize_ids<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("fill_gaps"), &instantiate<op_fill_gaps<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("offset"), &instantiate<op_offset<chunked_voxel_storage>>));
@@ -178,6 +179,7 @@ public:
 	void operator()(geometry_collection_t* const v) { }
 
 	void operator()(chunked_voxel_storage* const v) { }
+	void operator()(const binary_buffer& v) { v_=std::string("buffer: ")+std::to_string(v.size())+" bytes"; }
 };
 
 template <typename T, typename U, typename Ts, typename Us>

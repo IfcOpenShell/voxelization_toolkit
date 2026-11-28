@@ -1,0 +1,117 @@
+#include "indexed_geometry.h"
+#include "storage.h"
+#include "triangle_voxelizer.h"
+#include "traversal.h"
+#include <cmath>
+#include <limits>
+
+namespace {
+buffer_scalar format(const binary_buffer& buffer,const std::string& name,buffer_scalar fallback) {
+    buffer_scalar result = buffer.scalar() == buffer_scalar::bytes ? fallback : buffer.scalar();
+    if (!name.empty()) {
+        if (name == "float32") result=buffer_scalar::float32;
+        else if (name == "float64") result=buffer_scalar::float64;
+        else if (name == "uint8") result=buffer_scalar::uint8;
+        else if (name == "uint16") result=buffer_scalar::uint16;
+        else if (name == "uint32") result=buffer_scalar::uint32;
+        else if (name == "int32") result=buffer_scalar::int32;
+        else throw std::invalid_argument("Unknown buffer scalar type: " + name);
+        if (buffer.scalar() != buffer_scalar::bytes && buffer.scalar() != result)
+            throw std::invalid_argument("Buffer scalar type disagrees with the requested format");
+    }
+    return result;
+}
+size_t width(buffer_scalar type) {
+    switch(type) {
+    case buffer_scalar::uint8: return 1;
+    case buffer_scalar::uint16: return 2;
+    case buffer_scalar::float64: return 8;
+    default: return 4;
+    }
+}
+uint64_t read_unsigned(const unsigned char* data,size_t n) {
+    uint64_t result=0;
+    for (size_t i=0;i<n;++i) result |= uint64_t(data[i]) << (8*i);
+    return result;
+}
+double coordinate(const unsigned char* data,buffer_scalar type) {
+    if (type == buffer_scalar::float32) {
+        const uint32_t bits=uint32_t(read_unsigned(data,4));
+        float value; std::memcpy(&value,&bits,4); return value;
+    }
+    const uint64_t bits=read_unsigned(data,8);
+    double value; std::memcpy(&value,&bits,8); return value;
+}
+voxel_desc_t descriptor(const std::string& type) {
+    if(type == "bit") return bit_t{};
+    if(type == "uint8") return voxel_uint8_t{};
+    if(type == "uint32") return voxel_uint32_t{};
+    if(type == "normal_curvature") return normal_and_curvature_t{};
+    throw std::invalid_argument("Unknown voxel value format: " + type);
+}
+}
+std::vector<voxel_triangle> decode_indexed_geometry(const binary_buffer& vertices,
+    const binary_buffer& indices,const std::string& vertex_type,const std::string& index_type) {
+    const auto vt=format(vertices,vertex_type,buffer_scalar::float32);
+    const auto it=format(indices,index_type,buffer_scalar::uint32);
+    if(vt != buffer_scalar::float32 && vt != buffer_scalar::float64)
+        throw std::invalid_argument("Vertices require float32 or float64 scalars");
+    if(it != buffer_scalar::uint8 && it != buffer_scalar::uint16 && it != buffer_scalar::uint32 && it != buffer_scalar::int32)
+        throw std::invalid_argument("Indices require uint8, uint16, uint32 or int32 scalars");
+    const auto vw=width(vt), iw=width(it);
+    if(vertices.size()%(3*vw)) throw std::invalid_argument("Vertex buffer must contain complete XYZ triples");
+    if(indices.size()%(3*iw)) throw std::invalid_argument("Index buffer must contain complete triangle triples");
+    const auto nv=vertices.size()/(3*vw), nt=indices.size()/(3*iw);
+    if(nt > size_t(std::numeric_limits<int>::max()/9)) throw std::length_error("Too many indexed triangles");
+    std::vector<std::array<double,3>> points(nv);
+    for(size_t i=0;i<nv;++i) for(size_t axis=0;axis<3;++axis) {
+        auto value=coordinate(vertices.data()+(3*i+axis)*vw,vt);
+        if(!std::isfinite(value)) throw std::invalid_argument("Vertex coordinates must be finite");
+        points[i][axis]=value;
+    }
+    std::vector<voxel_triangle> triangles(nt);
+    for(size_t i=0;i<nt;++i) for(size_t corner=0;corner<3;++corner) {
+        const auto index=read_unsigned(indices.data()+(3*i+corner)*iw,iw);
+        if((it == buffer_scalar::int32 && index > uint64_t(INT32_MAX)) || index >= nv)
+            throw std::out_of_range("Triangle index is outside the vertex buffer");
+        std::copy(points[size_t(index)].begin(),points[size_t(index)].end(),triangles[i].begin()+3*corner);
+    }
+    return triangles;
+}
+std::unique_ptr<chunked_voxel_storage> voxelize_indexed_geometry(const binary_buffer& vertices,
+    const binary_buffer& indices,const indexed_voxelization_options& options) {
+    if(!std::isfinite(options.voxel_size) || options.voxel_size <= 0 || !options.chunk_size
+        || options.chunk_size > size_t(std::numeric_limits<int>::max()/128))
+        throw std::invalid_argument("Invalid voxel size or chunk size");
+    if(options.method != "surface" && options.method != "volume")
+        throw std::invalid_argument("Method must be surface or volume");
+    const auto desc=descriptor(options.type);
+    const auto triangles=decode_indexed_geometry(vertices,indices,options.vertex_type,options.index_type);
+    std::array<double,3> lower{}, upper{};
+    if(!triangles.empty()) {
+        lower={triangles[0][0],triangles[0][1],triangles[0][2]}; upper=lower;
+        for(const auto& triangle:triangles) for(size_t p=0;p<3;++p) for(size_t a=0;a<3;++a) {
+            const auto v=triangle[3*p+a];
+            if(!std::isfinite(v/options.voxel_size) || std::abs(v/options.voxel_size) > double(INT32_MAX/4))
+                throw std::out_of_range("Vertex coordinates exceed supported voxel grid indexing");
+            lower[a]=std::min(lower[a],v); upper[a]=std::max(upper[a],v);
+        }
+    }
+    if(options.padding > size_t(INT32_MAX/4)) throw std::out_of_range("Voxel padding is too large");
+    std::array<size_t,3> dimensions{};
+    for(size_t a=0;a<3;++a) {
+        const auto count=std::ceil((upper[a]-lower[a])/options.voxel_size)+2*options.padding+1;
+        if(!std::isfinite(count) || count > double(INT32_MAX/2)) throw std::out_of_range("Indexed mesh bounds are too large");
+        dimensions[a]=size_t(count);
+        lower[a]-=options.voxel_size*options.padding;
+    }
+    auto result=std::make_unique<chunked_voxel_storage>(lower[0],lower[1],lower[2],options.voxel_size,
+        dimensions[0],dimensions[1],dimensions[2],options.chunk_size,desc);
+    triangle_voxelizer(options.execution).Convert(triangles,*result,options.epsilon);
+    if(options.method == "volume" && result->count()) {
+        std::unique_ptr<chunked_voxel_storage> filled(traversal_voxel_filler_inverse_with_input()(result.get()));
+        if(result->value_bits() == 1) result=std::move(filled);
+        else for(auto position:*filled) if(!result->Get(position)) result->Set(position);
+    }
+    return result;
+}

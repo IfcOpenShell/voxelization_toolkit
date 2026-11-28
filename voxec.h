@@ -40,6 +40,7 @@ struct filtered_files_t {};
 #include "voxelfile.h"
 #include "processor.h"
 #include "hierarchical_traversal.h"
+#include "indexed_geometry.h"
 #include "storage.h"
 #include "offset.h"
 #include "fill_gaps.h"
@@ -77,7 +78,7 @@ struct filtered_files_t {};
 size_t get_padding();
 void set_padding(size_t);
 
-typedef boost::variant<boost::blank, filtered_files_t, geometry_collection_t*, chunked_voxel_storage*, function_arg_value_type> symbol_value;
+typedef boost::variant<boost::blank, filtered_files_t, geometry_collection_t*, chunked_voxel_storage*, function_arg_value_type, binary_buffer> symbol_value;
 
 class voxel_operation_entry;
 
@@ -794,6 +795,38 @@ public:
 };
 
 template <typename Storage = chunked_voxel_storage>
+class op_voxelize_indexed : public voxel_operation {
+public:
+    const std::vector<argument_spec>& arg_names() const {
+        static const std::vector<argument_spec> names{
+            {true,"vertices","buffer"}, {true,"indices","buffer"},
+            {false,"VOXELSIZE","real"}, {false,"CHUNKSIZE","integer"},
+            {false,"type","string"}, {false,"method","string"},
+            {false,"vertex_type","string"}, {false,"index_type","string"},
+            {false,"backend","string"}, {false,"device","integer"}, {false,"epsilon","real"}};
+        return names;
+    }
+    symbol_value invoke(const scope_map& scope) const {
+        indexed_voxelization_options options;
+        options.voxel_size=scope.get_value<double>("VOXELSIZE");
+        const auto cs=scope.get_value<int>("CHUNKSIZE");
+        if(cs <= 0) throw std::invalid_argument("Chunk size must be positive");
+        options.chunk_size=size_t(cs);
+        options.padding=get_padding();
+        options.type=scope.get_value_or<std::string>("type","bit");
+        options.method=scope.get_value_or<std::string>("method","surface");
+        options.vertex_type=scope.get_value_or<std::string>("vertex_type","");
+        options.index_type=scope.get_value_or<std::string>("index_type","");
+        options.epsilon=scope.get_value_or<double>("epsilon",0.);
+        options.execution=select_voxelizer("two_pass",
+            scope.get_value_or<std::string>("backend",scope.get_value_or<std::string>("VOXEL_BACKEND","cpu")),
+            scope.get_value_or<int>("device",scope.get_value_or<int>("VOXEL_DEVICE",0)));
+        return voxelize_indexed_geometry(scope.get_value<binary_buffer>("vertices"),
+            scope.get_value<binary_buffer>("indices"),options).release();
+    }
+};
+
+template <typename Storage = chunked_voxel_storage>
 class op_print_components : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
@@ -1275,6 +1308,9 @@ namespace {
 
 		std::string operator()(chunked_voxel_storage* const v) const {
 			return "{\"count\":" + boost::lexical_cast<std::string>(v->count()) + "}";
+		}
+		std::string operator()(const binary_buffer& v) const {
+			return "{\"buffer_bytes\":" + std::to_string(v.size()) + "}";
 		}
 	};
 }
@@ -3432,6 +3468,11 @@ void operator()(geometry_collection_t* v) const {
 void operator()(chunked_voxel_storage* v) const {
 	assert_type("voxels");
 	(*v_) = v;
+}
+
+void operator()(const binary_buffer& v) const {
+    assert_type("buffer");
+    (*v_) = v;
 }
 
 void operator()(int v) const {
