@@ -103,6 +103,7 @@ std::unique_ptr<chunked_voxel_storage> voxelize_indexed_geometry(const binary_bu
     }
     if(options.padding > size_t(INT32_MAX/4)) throw std::out_of_range("Voxel padding is too large");
     std::array<size_t,3> dimensions{};
+    size_t chunk_slots=1;
     for(size_t a=0;a<3;++a) {
         const auto count=std::ceil((upper[a]-lower[a])/options.voxel_size)+2*options.padding+1;
         if(!std::isfinite(count) || count > double(INT32_MAX/2)) throw std::out_of_range("Indexed mesh bounds are too large");
@@ -110,6 +111,12 @@ std::unique_ptr<chunked_voxel_storage> voxelize_indexed_geometry(const binary_bu
         lower[a]-=padding_distance;
         if(!std::isfinite(lower[a]) || !std::isfinite(std::floor(lower[a]/grid_scale)*grid_scale))
             throw std::out_of_range("Indexed mesh origin exceeds floating-point range");
+        // The chunk pointer array must fit size_t, including on 32-bit WASM.
+        // Allow an extra chunk for the storage constructor's origin alignment.
+        const auto chunks=dimensions[a]/options.chunk_size+2;
+        if(chunks > std::numeric_limits<size_t>::max()/sizeof(voxel_chunk*)/chunk_slots)
+            throw std::length_error("Indexed mesh chunk array exceeds the address space");
+        chunk_slots*=chunks;
     }
     auto result=std::make_unique<chunked_voxel_storage>(lower[0],lower[1],lower[2],options.voxel_size,
         dimensions[0],dimensions[1],dimensions[2],options.chunk_size,desc);

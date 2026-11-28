@@ -65,7 +65,7 @@ or CUDA with `--voxelizer two_pass --backend cuda --device 0`.
 
 Build `plugins/cuda` separately against CUDA-enabled RAJA and install the plugin
 beside the core library; `VOXEL_BACKEND_PATH` overrides that directory. CPU needs no CUDA.
-Enable `ENABLE_PYTHON_WRAPPER` for Python bindings.
+Enable `ENABLE_PYTHON_WRAPPER` for Python bindings. See [WASM builds and bindings](wasm/README.md).
 
 ## Quick tutorial
 
@@ -743,6 +743,19 @@ VOXELSIZE|n|real
 type|n|string
 method|n|string
 
+
+### voxelize_indexed()
+
+`voxelize_indexed(vertices, indices, ...)` accepts packed XYZ Float32/Float64
+vertices and triangle indices in UInt8/UInt16/UInt32 or nonnegative Int32 format.
+Inputs are copied; malformed buffers and invalid indices are rejected. Raw bytes
+are little-endian Float32 vertices/UInt32 indices by default; override with
+`vertex_type`/`index_type` (including `index_type="uint8"` for byte indices).
+
+Options include `VOXELSIZE`, `CHUNKSIZE`, `method` (`surface`/`volume`), and `type`
+(`bit`, `uint8`, `uint32`, `normal_curvature`). Indexed input uses the two-pass executor.
+
+Python accepts contiguous buffer objects, including NumPy arrays; NumPy is optional.
 
 ### zeros()
 

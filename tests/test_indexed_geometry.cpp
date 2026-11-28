@@ -64,5 +64,7 @@ TEST(IndexedGeometry, RejectsMalformedAndUnsupportedInputs) {
     EXPECT_THROW(voxelize_indexed_geometry(v,i,options),std::invalid_argument);
     options.voxel_size=std::numeric_limits<double>::max();
     EXPECT_THROW(voxelize_indexed_geometry(v,i,options),std::out_of_range);
+    options.voxel_size=1.e-8; options.chunk_size=4;
+    EXPECT_THROW(voxelize_indexed_geometry(v,i,options),std::length_error);
 }
 }

@@ -33,5 +33,7 @@
 *.app
 build/
 __pycache__/
+wasm/node_modules/
+wasm/dist/
 *.pyc
 /local/

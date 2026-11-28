@@ -1,0 +1,221 @@
+#include "voxec.h"
+#include <emscripten/emscripten.h>
+#include <nlohmann/json.hpp>
+#include <BRepTools_ShapeSet.hxx>
+#include <cmath>
+#include <limits>
+#include <unordered_map>
+#include <boost/algorithm/string.hpp>
+
+// Handwritten, synchronous C boundary. The JS adapter supplies POD buffers and
+// JSON scalars; no Embind, SWIG, Clang binding generator, or IfcOpenShell is used.
+namespace {
+using json=nlohmann::json;
+struct entry { symbol_value value; std::shared_ptr<void> owner; };
+std::unordered_map<uint32_t,entry> handles;
+std::unordered_map<void*,std::weak_ptr<void>> owners;
+uint32_t next_handle=1;
+std::string response, last_error;
+
+entry& lookup(uint32_t id) {
+    auto it=handles.find(id);
+    if(it==handles.end()) throw std::invalid_argument("Invalid or disposed WASM handle");
+    return it->second;
+}
+uint32_t store(entry value) {
+    if(!next_handle) throw std::overflow_error("WASM handle space exhausted");
+    const auto id=next_handle++;
+    handles.emplace(id,std::move(value));
+    return id;
+}
+template<class T> std::shared_ptr<void> own(T* pointer) {
+    if(!pointer) throw std::runtime_error("Command returned an empty object");
+    if(auto existing=owners[pointer].lock()) return existing;
+    std::shared_ptr<void> result(pointer,[](void* value){ delete static_cast<T*>(value); });
+    owners[pointer]=result;
+    return result;
+}
+struct invocation_lifetime {
+    std::vector<std::shared_ptr<void>> geometry;
+    ~invocation_lifetime() {
+        for(auto& value:geometry) if(value.use_count()==1) owners.erase(value.get());
+    }
+};
+bool permits(const argument_spec& spec,const std::string& type) {
+    std::vector<std::string> options;
+    boost::split(options,spec.type,boost::is_any_of("|"));
+    return std::find(options.begin(),options.end(),type)!=options.end();
+}
+int integer(const json& value) {
+    if(!value.is_number_integer()) throw std::invalid_argument("Expected a 32-bit integer");
+    if(value.is_number_unsigned()) {
+        auto number=value.get<uint64_t>();
+        if(number>uint64_t(INT32_MAX)) throw std::out_of_range("Integer is outside the 32-bit range");
+        return int(number);
+    }
+    auto number=value.get<int64_t>();
+    if(number<INT32_MIN || number>INT32_MAX) throw std::out_of_range("Integer is outside the 32-bit range");
+    return int(number);
+}
+void assign(scope_map& scope,const argument_spec& spec,const json& input,invocation_lifetime& lifetime) {
+    if(input.is_object() && input.contains("$handle")) {
+        const auto id=input.at("$handle").get<uint32_t>();
+        auto& stored=lookup(id);
+        auto& value=stored.value;
+        if((permits(spec,"buffer") && get_value_opt_<binary_buffer>(value))
+            || (permits(spec,"voxels") && get_value_opt_<chunked_voxel_storage*>(value))
+            || (permits(spec,"surfaceset") && get_value_opt_<geometry_collection_t*>(value))) {
+            scope[spec.name]=value;
+            if(stored.owner) lifetime.geometry.push_back(stored.owner);
+            return;
+        }
+        throw std::invalid_argument("Handle type mismatch for " + spec.name);
+    }
+    if(input.is_number_integer() && permits(spec,"integer")) {
+        scope[spec.name]=integer(input); return;
+    }
+    if(input.is_number() && permits(spec,"real")) {
+        const auto value=input.get<double>();
+        if(!std::isfinite(value)) throw std::invalid_argument("Expected a finite number");
+        scope[spec.name]=value; return;
+    }
+    if(input.is_string() && permits(spec,"string")) {
+        scope[spec.name]=function_arg_value_type(input.get<std::string>()); return;
+    }
+    if(input.is_array() && permits(spec,"sequence")) {
+        scope[spec.name]=function_arg_value_type(input.get<std::vector<std::string>>()); return;
+    }
+    if(input.is_string() && permits(spec,"surfaceset")) {
+        std::stringstream stream(input.get<std::string>());
+        BRepTools_ShapeSet shapes;
+        shapes.Read(stream);
+        if(!shapes.NbShapes()) throw std::invalid_argument("No shapes in serialized geometry");
+        const auto shape=shapes.Shape(shapes.NbShapes());
+        BRepMesh_IncrementalMesh mesh(shape,.001);
+        BRep_Builder builder; TopoDS_Compound compound;
+        builder.MakeCompound(compound); builder.Add(compound,shape);
+        auto pointer=new geometry_collection_t{{{nullptr,0},compound}};
+        lifetime.geometry.push_back(own(pointer));
+        scope[spec.name]=pointer; return;
+    }
+    throw std::invalid_argument("Expected " + spec.type + " for argument " + spec.name);
+}
+json encode_result(const symbol_value& value) {
+    if(auto pointer=get_value_opt_<chunked_voxel_storage*>(value))
+        return {{"kind","voxels"},{"handle",store({value,own(*pointer)})}};
+    if(auto pointer=get_value_opt_<geometry_collection_t*>(value))
+        return {{"kind","geometry"},{"handle",store({value,own(*pointer)})}};
+    if(auto number=get_value_opt_<int>(value)) return {{"kind","value"},{"value",*number}};
+    if(auto number=get_value_opt_<double>(value)) return {{"kind","value"},{"value",*number}};
+    if(auto text=get_value_opt_<std::string>(value)) return {{"kind","value"},{"value",*text}};
+    if(auto sequence=get_value_opt_<std::vector<std::string>>(value)) return {{"kind","value"},{"value",*sequence}};
+    if(value.which()==0) return {{"kind","void"}};
+    throw std::runtime_error("Unsupported WASM command result type");
+}
+template<class Work> const char* protect(Work work) noexcept {
+    try { response=work().dump(); }
+    catch(const std::exception& error) { response=json{{"error",error.what()}}.dump(); }
+    catch(const Standard_Failure& error) { response=json{{"error",error.GetMessageString() ? error.GetMessageString() : "OCCT failure"}}.dump(); }
+    catch(...) { response=json{{"error","Unknown WASM command failure"}}.dump(); }
+    return response.c_str();
+}
+chunked_voxel_storage& grid(uint32_t id) {
+    auto value=get_value_opt_<chunked_voxel_storage*>(lookup(id).value);
+    if(!value || !*value) throw std::invalid_argument("Handle is not a voxel grid");
+    return **value;
+}
+}
+
+extern "C" {
+EMSCRIPTEN_KEEPALIVE const char* voxec_commands() {
+    return protect([]{
+        json result=json::object();
+        for(const auto& item:voxel_operation_map::map()) {
+            std::unique_ptr<voxel_operation_entry> op(item.second());
+            auto args=json::array();
+            for(const auto& spec:op->arg_names()) args.push_back({{"name",spec.name},{"type",spec.type},{"required",spec.required}});
+            result[item.first]=args;
+        }
+        return result;
+    });
+}
+EMSCRIPTEN_KEEPALIVE const char* voxec_invoke(const char* request) {
+    return protect([&]{
+        auto input=json::parse(request);
+        const auto name=input.at("name").get<std::string>();
+        if(name=="free") throw std::invalid_argument("Release objects using dispose()");
+        std::unique_ptr<voxel_operation_entry> op(voxel_operation_map::create(name));
+        op->silent=true;
+        scope_map scope;
+        scope.functions=nullptr;
+        scope["VOXELSIZE"]=.05; scope["CHUNKSIZE"]=16; scope["THREADS"]=1;
+        invocation_lifetime lifetime;
+        const auto context=input.value("context",json::object());
+        for(auto it=context.begin();it!=context.end();++it) {
+            const std::string type=it.key()=="VOXELSIZE" ? "real" : "integer";
+            if(it.key()!="VOXELSIZE" && it.key()!="CHUNKSIZE" && it.key()!="THREADS")
+                throw std::invalid_argument("Unknown context option: " + it.key());
+            assign(scope,{false,it.key(),type},it.value(),lifetime);
+        }
+        if(scope.get_value<int>("THREADS")!=1) throw std::invalid_argument("WASM execution requires THREADS=1");
+        const auto args=input.value("args",json::array());
+        const auto kwargs=input.value("kwargs",json::object());
+        if(!args.is_array() || !kwargs.is_object()) throw std::invalid_argument("Expected an argument array and keyword object");
+        const auto& specs=op->arg_names();
+        if(args.size()>specs.size()) throw std::invalid_argument("Too many positional arguments");
+        std::set<std::string> supplied;
+        for(size_t i=0;i<args.size();++i) { assign(scope,specs[i],args[i],lifetime); supplied.insert(specs[i].name); }
+        for(auto it=kwargs.begin();it!=kwargs.end();++it) {
+            if(supplied.count(it.key())) throw std::invalid_argument("Argument supplied twice: " + it.key());
+            auto spec=std::find_if(specs.begin(),specs.end(),[&](const argument_spec& s){return s.name==it.key();});
+            if(spec==specs.end()) throw std::invalid_argument("Unknown argument: " + it.key());
+            assign(scope,*spec,it.value(),lifetime);
+        }
+        for(const auto& spec:specs) if(spec.required && !scope.has(spec.name))
+            throw std::invalid_argument("Missing required argument: " + spec.name);
+        return encode_result(op->invoke(scope));
+    });
+}
+EMSCRIPTEN_KEEPALIVE uint32_t voxec_buffer_create(const void* data,size_t size,int scalar) noexcept {
+    try {
+        if(scalar<int(buffer_scalar::bytes) || scalar>int(buffer_scalar::int32)) throw std::invalid_argument("Unknown buffer type");
+        return store({binary_buffer(data,size,buffer_scalar(scalar)),{}});
+    } catch(const std::exception& error) { last_error=error.what(); return 0; }
+}
+EMSCRIPTEN_KEEPALIVE const char* voxec_last_error() { return last_error.c_str(); }
+EMSCRIPTEN_KEEPALIVE void voxec_release(uint32_t id) {
+    auto it=handles.find(id);
+    if(it==handles.end()) return;
+    auto owner=it->second.owner;
+    handles.erase(it);
+    if(owner && owner.use_count()==1) owners.erase(owner.get());
+}
+EMSCRIPTEN_KEEPALIVE size_t voxec_live_handles() { return handles.size(); }
+EMSCRIPTEN_KEEPALIVE const char* voxec_grid_info(uint32_t id) {
+    return protect([&]{
+        auto& value=grid(id);
+        auto origin=value.origin(); auto extent=value.extents(); auto offset=value.grid_offset();
+        return json{{"voxelSize",value.voxel_size()},{"chunkSize",value.chunk_size()},
+            {"valueBits",value.value_bits()},{"count",value.count()},
+            {"origin",{origin.get(0),origin.get(1),origin.get(2)}},
+            {"extents",{extent.get(0),extent.get(1),extent.get(2)}},
+            {"gridOffset",{offset.get(0),offset.get(1),offset.get(2)}}};
+    });
+}
+EMSCRIPTEN_KEEPALIVE const char* voxec_grid_get(uint32_t id,int x,int y,int z) {
+    return protect([&]() -> json {
+        auto& value=grid(id);
+        auto position=make_vec<int64_t>(x,y,z)-value.grid_offset().as<int64_t>()*int64_t(value.chunk_size());
+        if(!(position>=0).all() || !(position.as<size_t>()<value.extents()).all()) return nullptr;
+        auto index=position.as<size_t>();
+        if(value.value_bits()==1) return value.Get(index);
+        if(value.value_bits()==8) { uint8_t result=0; value.Get(index,&result); return result; }
+        if(value.value_bits()==32) { uint32_t result=0; value.Get(index,&result); return result; }
+        normal_and_curvature_t::storage_type result;
+        value.Get(index,&result);
+        if(!result) return nullptr;
+        auto decoded=result.convert<float>();
+        return json::array({decoded.nxyz_curv[0],decoded.nxyz_curv[1],decoded.nxyz_curv[2],decoded.nxyz_curv[3]});
+    });
+}
+}

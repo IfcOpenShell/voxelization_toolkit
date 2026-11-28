@@ -917,8 +917,10 @@ public:
 	}
 };
 
+#ifdef OLD_GROUP_BY
 #include <boost/asio/thread_pool.hpp>
 #include <boost/asio/post.hpp>
+#endif
 #include <thread>
 #include <mutex>
 

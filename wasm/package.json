@@ -1,0 +1,13 @@
+{
+  "name": "voxec-wasm",
+  "version": "0.4.2",
+  "type": "module",
+  "exports": { ".": { "types": "./src/index.d.ts", "import": "./src/index.mjs" } },
+  "files": ["src", "dist", "README.md"],
+  "scripts": {
+    "stage": "node stage.mjs",
+    "test": "vitest run"
+  },
+  "engines": { "node": ">=24" },
+  "devDependencies": { "vitest": "5.1.2" }
+}

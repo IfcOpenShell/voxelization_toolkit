@@ -4,6 +4,7 @@
 %{
 #include <Python.h>
 #include <vector>
+#include <boost/algorithm/string.hpp>
 #include <BRepTools_ShapeSet.hxx>
 #include "voxec.h"
 %}
