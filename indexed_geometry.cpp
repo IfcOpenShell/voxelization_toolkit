@@ -85,6 +85,10 @@ std::unique_ptr<chunked_voxel_storage> voxelize_indexed_geometry(const binary_bu
         throw std::invalid_argument("Invalid voxel size or chunk size");
     if(options.method != "surface" && options.method != "volume")
         throw std::invalid_argument("Method must be surface or volume");
+    const auto grid_scale=options.voxel_size*options.chunk_size;
+    const auto padding_distance=options.voxel_size*options.padding;
+    if(!std::isfinite(grid_scale) || !std::isfinite(padding_distance))
+        throw std::out_of_range("Voxel grid scale or padding exceeds floating-point range");
     const auto desc=descriptor(options.type);
     const auto triangles=decode_indexed_geometry(vertices,indices,options.vertex_type,options.index_type);
     std::array<double,3> lower{}, upper{};
@@ -103,7 +107,9 @@ std::unique_ptr<chunked_voxel_storage> voxelize_indexed_geometry(const binary_bu
         const auto count=std::ceil((upper[a]-lower[a])/options.voxel_size)+2*options.padding+1;
         if(!std::isfinite(count) || count > double(INT32_MAX/2)) throw std::out_of_range("Indexed mesh bounds are too large");
         dimensions[a]=size_t(count);
-        lower[a]-=options.voxel_size*options.padding;
+        lower[a]-=padding_distance;
+        if(!std::isfinite(lower[a]) || !std::isfinite(std::floor(lower[a]/grid_scale)*grid_scale))
+            throw std::out_of_range("Indexed mesh origin exceeds floating-point range");
     }
     auto result=std::make_unique<chunked_voxel_storage>(lower[0],lower[1],lower[2],options.voxel_size,
         dimensions[0],dimensions[1],dimensions[2],options.chunk_size,desc);

@@ -62,5 +62,7 @@ TEST(IndexedGeometry, RejectsMalformedAndUnsupportedInputs) {
     EXPECT_TRUE(decode_indexed_geometry({},{}).empty());
     indexed_voxelization_options options; options.voxel_size=0;
     EXPECT_THROW(voxelize_indexed_geometry(v,i,options),std::invalid_argument);
+    options.voxel_size=std::numeric_limits<double>::max();
+    EXPECT_THROW(voxelize_indexed_geometry(v,i,options),std::out_of_range);
 }
 }

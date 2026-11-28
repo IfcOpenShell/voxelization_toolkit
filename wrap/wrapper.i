@@ -214,14 +214,44 @@
 %include "storage.h"
 
 %{
+binary_buffer python_binary_buffer(PyObject* obj) {
+    struct view_owner {
+        Py_buffer view{};
+        explicit view_owner(PyObject* value) {
+            if(PyObject_GetBuffer(value,&view,PyBUF_FORMAT|PyBUF_ND|PyBUF_STRIDES) < 0) {
+                PyErr_Clear();
+                throw std::invalid_argument("Expected a bytes-like object or a contiguous typed buffer");
+            }
+        }
+        ~view_owner() { PyBuffer_Release(&view); }
+    } owner(obj);
+    const auto& view=owner.view;
+    if(!PyBuffer_IsContiguous(&owner.view,'C'))
+        throw std::invalid_argument("Buffer must be C-contiguous");
+    std::string format=view.format ? view.format : "B";
+    if(!format.empty() && (format[0]=='>' || format[0]=='!'))
+        throw std::invalid_argument("Buffer must use little-endian scalars");
+    if(!format.empty() && (format[0]=='<' || format[0]=='=' || format[0]=='@')) format.erase(0,1);
+    buffer_scalar scalar=buffer_scalar::bytes;
+    if(format=="B" && view.itemsize==1) scalar=buffer_scalar::bytes;
+    else if(format=="f" && view.itemsize==4) scalar=buffer_scalar::float32;
+    else if(format=="d" && view.itemsize==8) scalar=buffer_scalar::float64;
+    else if(format=="H" && view.itemsize==2) scalar=buffer_scalar::uint16;
+    else if((format=="I" || format=="L") && view.itemsize==4) scalar=buffer_scalar::uint32;
+    else if((format=="i" || format=="l") && view.itemsize==4) scalar=buffer_scalar::int32;
+    else throw std::invalid_argument("Unsupported buffer scalar format: " + format);
+    return binary_buffer(view.buf,size_t(view.len),scalar);
+}
+
 void populate_scope(scope_map& scope, const argument_spec& spec, PyObject* obj) {
 	std::set<std::string> type_opts;
 	std::vector<std::string> tokens;
 	boost::split(tokens, spec.type, boost::is_any_of("|"));
 	type_opts.insert(tokens.begin(), tokens.end());
 
-	// Check if the argument is a Python float
-	if (PyFloat_Check(obj) && type_opts.find("real") != type_opts.end()) {
+	if (type_opts.find("buffer") != type_opts.end()) {
+        scope[spec.name]=python_binary_buffer(obj);
+	} else if (PyFloat_Check(obj) && type_opts.find("real") != type_opts.end()) {
 		auto value = PyFloat_AsDouble(obj);
 		scope[spec.name] = value;
 	} else if (PyLong_Check(obj) && type_opts.find("integer") != type_opts.end()) {
@@ -305,6 +335,8 @@ symbol_value run_(const std::string& name, PyObject *args, PyObject *kwargs, con
 	op->silent = silent;
 
 	// Process positional arguments
+	if (PyTuple_Size(args) > static_cast<Py_ssize_t>(op->arg_names().size()))
+        throw std::invalid_argument("Too many positional arguments for " + name);
 	auto it = op->arg_names().begin();
 	for (Py_ssize_t i = 0; i < PyTuple_Size(args) && it < op->arg_names().end(); ++i, ++it) {
 		PyObject* obj = PyTuple_GetItem(args, i);
@@ -327,6 +359,8 @@ symbol_value run_(const std::string& name, PyObject *args, PyObject *kwargs, con
 		}
 	}
 
+    for(const auto& spec:op->arg_names()) if(spec.required && !scope.has(spec.name))
+        throw std::invalid_argument("Missing required argument: " + spec.name);
 	auto r = op->invoke(scope);
 	return r;
 }

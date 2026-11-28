@@ -1,0 +1,58 @@
+"""Integration checks against the compiled wrapper, using Python's buffer protocol."""
+import array
+import struct
+import unittest
+import voxec
+
+VERTICES = [2.2,2.2,2.2, 3.2,2.2,2.2, 3.2,3.2,2.2, 2.2,3.2,2.2,
+            2.2,2.2,3.2, 3.2,2.2,3.2, 3.2,3.2,3.2, 2.2,3.2,3.2]
+INDICES = [0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7]
+
+class BufferVoxelization(unittest.TestCase):
+    def mesh(self, vertices, indices, **options):
+        return voxec.run("voxelize_indexed",vertices,indices,VOXELSIZE=.25,CHUNKSIZE=4,**options)
+
+    def test_bytes_bytearray_and_offset_memoryview(self):
+        v=struct.pack("<24f",*VERTICES); i=struct.pack("<36I",*INDICES)
+        for source in (v,bytearray(v),memoryview(b"!"+v)[1:]):
+            self.assertEqual(voxec.run("count",self.mesh(source,i)),98)
+
+    def test_standard_typed_buffers_and_volume(self):
+        v=array.array("d",VERTICES); i=array.array("H",INDICES)
+        self.assertEqual(voxec.run("count",self.mesh(v,i)),98)
+        self.assertEqual(voxec.run("count",self.mesh(v,i,method="volume")),125)
+        self.assertEqual(voxec.run("count",self.mesh(v,i,type="uint32")),98)
+
+    def test_numpy_protocol_and_input_lifetime(self):
+        import numpy as np  # Test-only dependency; the extension uses no NumPy API.
+        vertices=np.array(VERTICES,dtype=np.float32).reshape(-1,3)
+        indices=np.array(INDICES,dtype=np.int32).reshape(-1,3)
+        result=self.mesh(vertices,indices)
+        vertices.fill(np.nan); del vertices,indices
+        self.assertEqual(voxec.run("count",result),98)
+
+    def test_rejects_noncontiguous_and_unsupported_numpy_buffers(self):
+        import numpy as np
+        with self.assertRaisesRegex(RuntimeError,"contiguous"):
+            self.mesh(np.array(VERTICES,dtype=np.float32)[::2],array.array("I",INDICES))
+        with self.assertRaisesRegex(RuntimeError,"Unsupported buffer"):
+            self.mesh(array.array("f",VERTICES),np.array(INDICES,dtype=np.int64))
+        with self.assertRaisesRegex(RuntimeError,"little-endian"):
+            self.mesh(np.array(VERTICES,dtype=">f4"),array.array("I",INDICES))
+
+    def test_rejects_bad_lengths_indices_formats_and_arguments(self):
+        v=array.array("f",VERTICES); i=array.array("I",INDICES)
+        with self.assertRaisesRegex(RuntimeError,"XYZ"):
+            self.mesh(b"bad",i)
+        i[0]=100
+        with self.assertRaisesRegex(RuntimeError,"outside"):
+            self.mesh(v,i)
+        with self.assertRaisesRegex(RuntimeError,"disagrees"):
+            self.mesh(v,array.array("I",INDICES),vertex_type="float64")
+        with self.assertRaisesRegex(RuntimeError,"Missing required"):
+            voxec.run("voxelize_indexed",v)
+        with self.assertRaisesRegex(RuntimeError,"Too many"):
+            voxec.run("count",None,None)
+
+if __name__ == "__main__":
+    unittest.main()
