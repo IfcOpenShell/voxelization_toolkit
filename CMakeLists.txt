@@ -177,7 +177,7 @@ target_include_directories(libvoxel PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
     $<INSTALL_INTERFACE:include/voxel>)
 # SDK dependency discovery can overwrite Boost_LIBRARIES. Retain explicit
-# component targets, including the mapped-file implementation in iostreams.
+# component targets rather than inheriting whichever subset it last requested.
 target_link_libraries(libvoxel PUBLIC ${IFC_LIBRARIES} Boost::regex Boost::program_options Boost::iostreams Boost::system ${BCRYPT_LIBRARIES} ${OCC_LIBRARIES} ${LIB_RT} ${dl} ${CMAKE_THREAD_LIBS_INIT} ${WS2_LIBRARIES})
 
 set(LIBVOXEC_HEADER_FILES voxelfile.h voxec.h)

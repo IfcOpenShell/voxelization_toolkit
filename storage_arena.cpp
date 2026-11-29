@@ -2,17 +2,18 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstdint>
+#include <cerrno>
 #include <filesystem>
 #include <mutex>
 #include <stdexcept>
+#include <system_error>
 #ifndef __EMSCRIPTEN__
-#include <boost/iostreams/device/mapped_file.hpp>
-#include <boost/filesystem/path.hpp>
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <sys/mman.h>
 #include <unistd.h>
 #endif
 #endif
@@ -47,7 +48,13 @@ struct storage_arena::implementation {
 #ifndef __EMSCRIPTEN__
     struct segment {
         std::filesystem::path path;
-        boost::iostreams::mapped_file mapping;
+        char* view = nullptr;
+        bool linked = true;
+#ifdef _WIN32
+        HANDLE file = INVALID_HANDLE_VALUE, mapping = nullptr;
+#else
+        int file = -1;
+#endif
         size_t used = 0, size;
         segment(const std::string& directory, size_t bytes) : size(bytes) {
             // Exclusive creation avoids collisions across threads and processes.
@@ -55,28 +62,55 @@ struct storage_arena::implementation {
             wchar_t name[MAX_PATH];
             if (!GetTempFileNameW(std::filesystem::path(directory).c_str(), L"vxa", 0, name))
                 throw std::runtime_error("Cannot create temporary arena file");
-            path = name;
+            try { path = name; }
+            catch (...) { DeleteFileW(name); throw; }
 #else
             auto pattern = (std::filesystem::path(directory) / "voxel-arena-XXXXXX").string();
             std::vector<char> name(pattern.begin(), pattern.end()); name.push_back(0);
-            const int fd = mkstemp(name.data());
-            if (fd < 0) throw std::runtime_error("Cannot create temporary arena file");
-            close(fd); path = name.data();
+            file = mkstemp(name.data());
+            if (file < 0) throw std::runtime_error("Cannot create temporary arena file");
+            try { path = name.data(); }
+            catch (...) { close(file); unlink(name.data()); throw; }
 #endif
             try {
                 if (bytes > size_t(std::numeric_limits<std::ptrdiff_t>::max())) throw std::bad_alloc();
-                std::filesystem::resize_file(path, bytes);
-                boost::iostreams::basic_mapped_file_params<boost::filesystem::path> params{boost::filesystem::path(path.native())};
-                params.flags = boost::iostreams::mapped_file::mapmode::readwrite;
-                params.length = bytes;
-                mapping.open(params);
-                if (!mapping.is_open()) throw std::runtime_error("Cannot map arena file");
+#ifdef _WIN32
+                file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                    OPEN_EXISTING, FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_RANDOM_ACCESS, nullptr);
+                if (file == INVALID_HANDLE_VALUE)
+                    throw std::system_error(GetLastError(),std::system_category(),"Cannot open arena file");
+                linked = false; // The kernel owns deletion from this point.
+                mapping = CreateFileMappingW(file,nullptr,PAGE_READWRITE,
+                    DWORD(uint64_t(bytes)>>32),DWORD(bytes),nullptr);
+                if (!mapping) throw std::system_error(GetLastError(),std::system_category(),"Cannot map arena file");
+                view = static_cast<char*>(MapViewOfFile(mapping,FILE_MAP_READ | FILE_MAP_WRITE,0,0,bytes));
+                if (!view) throw std::system_error(GetLastError(),std::system_category(),"Cannot map arena view");
+#else
+                if (ftruncate(file,static_cast<off_t>(bytes)))
+                    throw std::system_error(errno,std::generic_category(),"Cannot resize arena file");
+                void* address = mmap(nullptr,bytes,PROT_READ | PROT_WRITE,MAP_SHARED,file,0);
+                if (address == MAP_FAILED)
+                    throw std::system_error(errno,std::generic_category(),"Cannot map arena file");
+                view = static_cast<char*>(address);
+                if (unlink(path.c_str())) throw std::system_error(errno,std::generic_category(),"Cannot unlink arena file");
+                linked = false; // The mapping retains the inode without a name.
+                close(file); file = -1;
+#endif
             } catch (...) { cleanup(); throw; }
         }
         void cleanup() noexcept {
-            try { mapping.close(); } catch (...) {}
-            std::error_code error; std::filesystem::remove(path, error);
+#ifdef _WIN32
+            if (view) { UnmapViewOfFile(view); view = nullptr; }
+            if (mapping) { CloseHandle(mapping); mapping = nullptr; }
+            if (file != INVALID_HANDLE_VALUE) { CloseHandle(file); file = INVALID_HANDLE_VALUE; }
+#else
+            if (view) { munmap(view,size); view = nullptr; }
+            if (file >= 0) { close(file); file = -1; }
+#endif
+            if (linked) { std::error_code error; std::filesystem::remove(path, error); }
         }
+        char* data() const { return view; }
         ~segment() { cleanup(); }
     };
     std::vector<std::unique_ptr<segment>> segments;
@@ -114,7 +148,7 @@ void* storage_arena::allocate(size_t bytes, size_t alignment) {
     if (impl_->segments.empty() || impl_->segments.back()->size - impl_->segments.back()->used < bytes)
         impl_->segments.emplace_back(std::make_unique<implementation::segment>(impl_->directory, std::max(bytes, impl_->segment_bytes)));
     auto& segment = *impl_->segments.back();
-    auto result = segment.mapping.data() + segment.used;
+    auto result = segment.data() + segment.used;
     segment.used += bytes;
     return result;
 #else
@@ -132,7 +166,7 @@ void storage_arena::deallocate(void* pointer, size_t bytes, size_t alignment) no
         const void* owner = nullptr;
         const auto address = reinterpret_cast<uintptr_t>(pointer);
         for (const auto& segment : impl_->segments) {
-            const auto begin = reinterpret_cast<uintptr_t>(segment->mapping.data());
+            const auto begin = reinterpret_cast<uintptr_t>(segment->data());
             if (address >= begin && address - begin < segment->size) { owner = segment.get(); break; }
         }
         // Coalesce within one mapping; adjacent independent mappings are not one

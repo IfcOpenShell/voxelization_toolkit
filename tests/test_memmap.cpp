@@ -2,6 +2,7 @@
 #include "../triangle_voxelizer.h"
 #include <gtest/gtest.h>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <thread>
 
@@ -27,7 +28,11 @@ TEST(MappedArena, GrowthReuseAlignmentAndCleanup) {
         EXPECT_NE(first,second);
         EXPECT_EQ(reinterpret_cast<uintptr_t>(second)%16,0);
         EXPECT_EQ(static_cast<unsigned char*>(first)[4095],42);
+#ifdef _WIN32
         EXPECT_EQ(dir.files(),2);
+#else
+        EXPECT_EQ(dir.files(),0); // POSIX mappings have already been unlinked.
+#endif
         arena->deallocate(first,4096,16);
         EXPECT_EQ(arena->allocate(4096,16),first);
         arena->deallocate(first,4096,16);
@@ -77,7 +82,9 @@ TEST(MappedArena, SettingChangesKeepLiveAllocationsAndViewsValid) {
         auto copy = std::unique_ptr<chunked_voxel_storage>(source.copy());
         copy->Set(make_vec<size_t>(2,2,2));
         EXPECT_FALSE(source.Get(make_vec<size_t>(2,2,2)));
+#ifdef _WIN32
         EXPECT_GT(dir.files(),0);
+#endif
     }
     EXPECT_EQ(dir.files(),0);
 }
@@ -109,6 +116,35 @@ TEST(MappedArena, ConcurrentAllocationsHaveDistinctOwnership) {
     for(size_t i=0;i<values.size();++i) threads.emplace_back([&,i]{ values[i].resize(10000,int(i+1)); });
     for(auto& t:threads) t.join();
     for(size_t i=0;i<values.size();++i) for(auto value:values[i]) ASSERT_EQ(value,i+1);
+}
+TEST(MappedArena, ProcessExitReclaimsFilesWithoutCppDestructors) {
+    // Windows death tests re-execute the test. Carry the parent's directory
+    // through the environment so both processes inspect the same files.
+    const char* inherited=std::getenv("VOXEL_ARENA_EXIT_TEST_DIR");
+    std::unique_ptr<temporary_directory> dir;
+    if (!inherited) dir=std::make_unique<temporary_directory>();
+    const std::string directory=inherited ? inherited : dir->path.string();
+    if (dir) {
+#ifdef _WIN32
+        _putenv_s("VOXEL_ARENA_EXIT_TEST_DIR",directory.c_str());
+#else
+        setenv("VOXEL_ARENA_EXIT_TEST_DIR",directory.c_str(),1);
+#endif
+    }
+    EXPECT_EXIT({
+        set_storage_dir(directory,4096);
+        auto* leaked = new chunked_voxel_storage(0,0,0,1,16,16,16,4);
+        leaked->Set(make_vec<size_t>(1,1,1));
+        std::_Exit(0);
+    },::testing::ExitedWithCode(0),"");
+    if (dir) {
+#ifdef _WIN32
+        _putenv_s("VOXEL_ARENA_EXIT_TEST_DIR","");
+#else
+        unsetenv("VOXEL_ARENA_EXIT_TEST_DIR");
+#endif
+        EXPECT_EQ(dir->files(),0);
+    }
 }
 TEST(MappedArena, AllFormatsAndBothExecutors) {
     temporary_directory dir;

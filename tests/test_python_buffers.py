@@ -2,6 +2,9 @@
 import array
 import struct
 import unittest
+import tempfile
+import sys
+from pathlib import Path
 import voxec
 
 VERTICES = [2.2,2.2,2.2, 3.2,2.2,2.2, 3.2,3.2,2.2, 2.2,3.2,2.2,
@@ -9,6 +12,24 @@ VERTICES = [2.2,2.2,2.2, 3.2,2.2,2.2, 3.2,3.2,2.2, 2.2,3.2,2.2,
 INDICES = [0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7]
 
 class BufferVoxelization(unittest.TestCase):
+    def test_storage_dir_switching_and_cleanup(self):
+        previous = voxec.get_storage_dir()
+        with tempfile.TemporaryDirectory() as directory:
+            try:
+                voxec.set_storage_dir(directory)
+                self.assertEqual(Path(voxec.get_storage_dir()),Path(directory).resolve())
+                result = self.mesh(array.array("f",VERTICES),array.array("I",INDICES))
+                if sys.platform == "win32":
+                    self.assertTrue(list(Path(directory).iterdir()))
+                with self.assertRaises(RuntimeError):
+                    voxec.set_storage_dir(str(Path(directory)/"missing"))
+                voxec.set_storage_dir("")
+                self.assertEqual(voxec.run("count",result),98)
+                del result
+                self.assertEqual(list(Path(directory).iterdir()),[])
+            finally:
+                voxec.set_storage_dir(previous)
+
     def mesh(self, vertices, indices, **options):
         return voxec.run("voxelize_indexed",vertices,indices,VOXELSIZE=.25,CHUNKSIZE=4,**options)
 
