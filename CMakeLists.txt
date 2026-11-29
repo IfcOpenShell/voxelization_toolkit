@@ -136,7 +136,8 @@ ENDIF()
 set(LIBVOXELIZER_HEADER_FILES progress_writer.h dim3.h sweep.h shift.h collapse.h edge_detect.h fill_gaps.h offset.h polyfill.h resample.h storage.h voxel_chunk.h writer.h factory.h processor.h volume.h voxelizer.h traversal.h memoized_traversal.h lru_cache.h util.h json_logger.h)
 list(APPEND LIBVOXELIZER_HEADER_FILES voxel_triangles.h triangle_voxelizer.h voxelizer_options.h hierarchical_traversal.h backend_plugin.h binary_buffer.h indexed_geometry.h)
 set(LIBVOXELIZER_SOURCE_FILES tribox3.cpp polyfill.cpp progress_writer.cpp storage.cpp factory.cpp json_logger.cpp backend_loader.cpp triangle_voxelizer.cpp voxel_triangles.cpp hierarchical_traversal.cpp indexed_geometry.cpp)
-list(APPEND LIBVOXELIZER_SOURCE_FILES single_pass_voxelizer.cpp)
+list(APPEND LIBVOXELIZER_SOURCE_FILES single_pass_voxelizer.cpp storage_arena.cpp)
+list(APPEND LIBVOXELIZER_HEADER_FILES storage_arena.h buffer_view.h)
 if(NOT OCCT_SUPPORT)
     list(REMOVE_ITEM LIBVOXELIZER_SOURCE_FILES voxel_triangles.cpp)
 endif()
@@ -155,6 +156,7 @@ if(RAJA_ENABLE_CUDA OR ENABLE_CUDA)
     message(FATAL_ERROR "The core requires CPU-only RAJA; build plugins/cuda separately with CUDA-enabled RAJA")
 endif()
 add_library(voxel_cpu_executor STATIC raja_voxelizer.cpp)
+target_compile_definitions(voxel_cpu_executor PRIVATE LIBVOXEL_STATIC_DEFINE)
 set_target_properties(voxel_cpu_executor PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_link_libraries(voxel_cpu_executor PRIVATE RAJA)
 if(MSVC)
@@ -174,7 +176,9 @@ list(APPEND LIBVOXELIZER_HEADER_FILES "${CMAKE_CURRENT_BINARY_DIR}/voxel_feature
 target_include_directories(libvoxel PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
     $<INSTALL_INTERFACE:include/voxel>)
-target_link_libraries(libvoxel PUBLIC ${IFC_LIBRARIES} ${Boost_LIBRARIES} ${BCRYPT_LIBRARIES} ${OCC_LIBRARIES} ${LIB_RT} ${dl} ${CMAKE_THREAD_LIBS_INIT} ${WS2_LIBRARIES})
+# SDK dependency discovery can overwrite Boost_LIBRARIES. Retain explicit
+# component targets, including the mapped-file implementation in iostreams.
+target_link_libraries(libvoxel PUBLIC ${IFC_LIBRARIES} Boost::regex Boost::program_options Boost::iostreams Boost::system ${BCRYPT_LIBRARIES} ${OCC_LIBRARIES} ${LIB_RT} ${dl} ${CMAKE_THREAD_LIBS_INIT} ${WS2_LIBRARIES})
 
 set(LIBVOXEC_HEADER_FILES voxelfile.h voxec.h)
 set(LIBVOXEC_SOURCE_FILES voxec.cpp)
@@ -227,14 +231,14 @@ set(IFC_TESTS test_covering test_foundation test_parser_assert
     test_parser_prop_filter test_space_ids test_wall)
 foreach(filename ${test_filenames})
     get_filename_component(test_name ${filename} NAME_WE)
+    if(EMSCRIPTEN AND test_name STREQUAL "test_memmap")
+        continue()
+    endif()
     if(NOT OCCT_SUPPORT AND test_name IN_LIST OCCT_TESTS)
         continue() # These tests exercise the optional OCCT feature.
     endif()
     if(NOT IFC_SUPPORT AND test_name IN_LIST IFC_TESTS)
         continue()
-    endif()
-    if(test_name STREQUAL "test_memmap")
-        continue() # Memory-mapped top-level storage is no longer supported.
     endif()
     add_executable("${test_name}" ${filename})
     if(test_name STREQUAL "test_backend_loader")
@@ -258,9 +262,20 @@ foreach(filename ${test_filenames})
     target_link_libraries("${test_name}" gtest_main libvoxel ${libvoxec_IF_USED} ${IFC_LIBRARIES} ${Boost_LIBRARIES} ${OCC_LIBRARIES} ${LIB_RT} ${dl} ${CMAKE_THREAD_LIBS_INIT})
     add_test(NAME "${test_name}" COMMAND "${test_name}")
     set_tests_properties("${test_name}" PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test-work")
+    if(NOT EMSCRIPTEN AND NOT test_name STREQUAL "test_memmap")
+        file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mapped-test-work")
+        add_test(NAME "${test_name}_mapped" COMMAND "${test_name}")
+        set_tests_properties("${test_name}_mapped" PROPERTIES
+            WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test-work"
+            ENVIRONMENT "VOXEL_STORAGE_DIR=${CMAKE_CURRENT_BINARY_DIR}/mapped-test-work")
+    endif()
     if(WIN32 AND IFC_SUPPORT AND IFCOPENSHELL_ROOT)
         set_tests_properties("${test_name}" PROPERTIES ENVIRONMENT_MODIFICATION
             "PATH=path_list_prepend:${IFCOPENSHELL_ROOT}/_installed-vs2022-x64/bin;PATH=path_list_prepend:${OpenCASCADE_BINARY_DIR}")
+        if(NOT test_name STREQUAL "test_memmap")
+            set_tests_properties("${test_name}_mapped" PROPERTIES ENVIRONMENT_MODIFICATION
+                "PATH=path_list_prepend:${IFCOPENSHELL_ROOT}/_installed-vs2022-x64/bin;PATH=path_list_prepend:${OpenCASCADE_BINARY_DIR}")
+        endif()
     endif()
 endforeach()
 endif()

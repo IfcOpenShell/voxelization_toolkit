@@ -5,7 +5,7 @@
 #include <cmath>
 
 // Triangle-by-triangle rasterization, allocating chunks when a hit is found.
-void rasterize_single_pass(const std::vector<voxel_triangle>& triangles, chunked_voxel_storage& barrier,
+void rasterize_single_pass(buffer_view<const voxel_triangle> triangles, chunked_voxel_storage& barrier,
                double epsilon, const chunked_voxel_storage* domain) {
     if (!std::isfinite(epsilon) || epsilon < 0) throw std::invalid_argument("Invalid voxelizer epsilon");
     for (const auto& triangle : triangles) for (double v : triangle)

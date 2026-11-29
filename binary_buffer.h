@@ -6,18 +6,19 @@
 #include <ostream>
 #include <stdexcept>
 #include <vector>
+#include "storage_arena.h"
 
 // Immutable owned bytes. Copies of a voxec value share ownership, never a
 // borrowed Python/JavaScript pointer. Scalar metadata is optional for raw bytes.
 enum class buffer_scalar { bytes, float32, float64, uint8, uint16, uint32, int32 };
 class binary_buffer {
-    std::shared_ptr<const std::vector<unsigned char>> bytes_;
+    std::shared_ptr<const arena_vector<unsigned char>> bytes_;
     buffer_scalar scalar_ = buffer_scalar::bytes;
 public:
     binary_buffer() = default;
     binary_buffer(const void* data, size_t size, buffer_scalar scalar = buffer_scalar::bytes) : scalar_(scalar) {
         if (size && !data) throw std::invalid_argument("Null buffer with nonzero length");
-        auto bytes = std::make_shared<std::vector<unsigned char>>(size);
+        auto bytes = std::make_shared<arena_vector<unsigned char>>(size);
         if (size) std::memcpy(bytes->data(),data,size);
         bytes_ = std::move(bytes);
     }

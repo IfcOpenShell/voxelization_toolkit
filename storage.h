@@ -91,12 +91,15 @@ private:
     mutable std::array<vec_n<3, size_t>, 2> bounds_;
     voxel_desc_t format_;
     voxel_chunk** chunks_ = nullptr;
+    arena_vector<voxel_chunk*> owned_chunks_;
     chunked_voxel_storage* base_ = nullptr;
     void initialize_chunks() {
         if (!chunk_size_ || d_ <= 0) throw std::invalid_argument("Invalid voxel or chunk size");
         if (format_.bits != 1 && format_.bits != 8 && format_.bits != 32 && format_.bits != 64)
             throw std::invalid_argument("Unsupported voxel format");
-        chunks_ = new voxel_chunk*[total_nchunks_]{};
+        if (total_nchunks_ > owned_chunks_.max_size()) throw std::length_error("Chunk directory too large");
+        owned_chunks_.resize(total_nchunks_, nullptr);
+        chunks_ = owned_chunks_.data();
     }
     void release(voxel_chunk*) {}
 	// hack for multithreading
@@ -535,7 +538,6 @@ public:
     ~chunked_voxel_storage() {
         if (!base_) {
             for (size_t i = 0; i < total_nchunks_; ++i) delete chunks_[i];
-            delete[] chunks_;
         }
     }
     int value_bits() const { return static_cast<int>(format_.bits); }
@@ -547,16 +549,16 @@ public:
         return new chunked_voxel_storage(grid_offset_, d_, chunk_size_, num_chunks(), *fmt);
     }
     chunked_voxel_storage* copy(void* = nullptr) const {
-        auto result = empty_copy();
+        auto result = std::unique_ptr<chunked_voxel_storage>(empty_copy());
         for (size_t i = 0; i < total_nchunks_; ++i) if (chunks_[i]) result->chunks_[i] = chunks_[i]->copy();
-        return result;
+        return result.release();
     }
     chunked_voxel_storage* copy_as(voxel_desc_t* fmt, void* = nullptr) const {
         if (fmt->bits == format_.bits) return copy();
         if (fmt->bits != 1) throw std::runtime_error("Only conversion to bits is supported");
-        auto result = empty_copy_as(fmt);
+        auto result = std::unique_ptr<chunked_voxel_storage>(empty_copy_as(fmt));
         for (size_t i = 0; i < total_nchunks_; ++i) if (chunks_[i]) result->chunks_[i] = chunks_[i]->copy_as(fmt);
-        return result;
+        return result.release();
     }
     voxel_chunk* get_or_create_chunk(const vec_n<3, size_t>& ijk) {
         validate_chunk_index(ijk);
@@ -593,7 +595,7 @@ public:
 
     static chunked_voxel_storage* make(chunked_voxel_storage* source, size_t i, size_t n) {
         auto result = source->empty_copy();
-        delete[] result->chunks_;
+        arena_vector<voxel_chunk*>().swap(result->owned_chunks_);
         result->chunks_ = source->chunks_;
         result->base_ = source;
         result->bounds_ = source->bounds();

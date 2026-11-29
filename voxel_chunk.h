@@ -4,6 +4,7 @@
 #include "util.h"
 #include "dim3.h"
 #include "factory.h"
+#include "storage_arena.h"
 
 #include <set>
 #include <cmath>
@@ -365,6 +366,7 @@ class continuous_voxel_storage : public regular_voxel_chunk {
 private:
 	size_t dimz_bytes_;
 	typename T::storage_type* data_;
+	arena_vector<typename T::storage_type> owned_data_;
 	long long unsigned int count_;
 	bool mapped_;
 
@@ -413,26 +415,25 @@ public:
 			calculate_count_();
 			calculate_bounds_();
 		} else {
-			data_ = new typename T::storage_type[dimx_*dimy_*((T::size_in_bits == 1) ? dimz_bytes_ : dimz_)];
+			owned_data_.resize(dimx_*dimy_*((T::size_in_bits == 1) ? dimz_bytes_ : dimz_));
+			data_ = owned_data_.data();
 			// Not entirely understood, but this was necessary to initialize the normal_and_curvature data to zeros
 			memset(data_, 0, size() * ((T::size_in_bits == 1) ? 1 : sizeof(typename T::storage_type)));
-			mapped_ = false;
+			mapped_ = owned_data_.get_allocator().arena->mapped();
 		}
 	}
 
 	void unmap() {
-		auto old = data_;
-		data_ = new typename T::storage_type[dimx_*dimy_*((T::size_in_bits == 1) ? dimz_bytes_ : dimz_)];
-		// Not entirely understood, but this was necessary to initialize the normal_and_curvature data to zeros
-		memcpy(data_, old, size());
+		arena_vector<typename T::storage_type> heap_data(
+			arena_allocator<typename T::storage_type>(std::make_shared<storage_arena>("", 1)));
+		const auto n = dimx_*dimy_*((T::size_in_bits == 1) ? dimz_bytes_ : dimz_);
+		heap_data.assign(data_, data_ + n);
+		owned_data_ = std::move(heap_data);
+		data_ = owned_data_.data();
 		mapped_ = false;
 	}
 
-	virtual ~continuous_voxel_storage() {
-		if (!mapped_) {
-			delete[] data_;
-		}
-	}
+	virtual ~continuous_voxel_storage() = default;
 
 	const typename T::storage_type* const data() const {
 		return data_;

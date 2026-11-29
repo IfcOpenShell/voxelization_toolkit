@@ -50,7 +50,7 @@ voxel_desc_t descriptor(const std::string& type) {
     throw std::invalid_argument("Unknown voxel value format: " + type);
 }
 }
-std::vector<voxel_triangle> decode_indexed_geometry(const binary_buffer& vertices,
+arena_vector<voxel_triangle> decode_indexed_geometry(const binary_buffer& vertices,
     const binary_buffer& indices,const std::string& vertex_type,const std::string& index_type) {
     const auto vt=format(vertices,vertex_type,buffer_scalar::float32);
     const auto it=format(indices,index_type,buffer_scalar::uint32);
@@ -63,13 +63,13 @@ std::vector<voxel_triangle> decode_indexed_geometry(const binary_buffer& vertice
     if(indices.size()%(3*iw)) throw std::invalid_argument("Index buffer must contain complete triangle triples");
     const auto nv=vertices.size()/(3*vw), nt=indices.size()/(3*iw);
     if(nt > size_t(std::numeric_limits<int>::max()/9)) throw std::length_error("Too many indexed triangles");
-    std::vector<std::array<double,3>> points(nv);
+    arena_vector<std::array<double,3>> points(nv);
     for(size_t i=0;i<nv;++i) for(size_t axis=0;axis<3;++axis) {
         auto value=coordinate(vertices.data()+(3*i+axis)*vw,vt);
         if(!std::isfinite(value)) throw std::invalid_argument("Vertex coordinates must be finite");
         points[i][axis]=value;
     }
-    std::vector<voxel_triangle> triangles(nt);
+    arena_vector<voxel_triangle> triangles(nt);
     for(size_t i=0;i<nt;++i) for(size_t corner=0;corner<3;++corner) {
         const auto index=read_unsigned(indices.data()+(3*i+corner)*iw,iw);
         if((it == buffer_scalar::int32 && index > uint64_t(INT32_MAX)) || index >= nv)

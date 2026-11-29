@@ -25,6 +25,14 @@
 	}
 }
 
+// Keep arena internals private; expose only the process-wide setting.
+%rename(set_storage_dir) configure_storage_dir;
+%rename(get_storage_dir) configured_storage_dir;
+%inline %{
+void configure_storage_dir(const std::string& directory) { ::set_storage_dir(directory, 64 * 1024 * 1024); }
+std::string configured_storage_dir() { return ::get_storage_dir(); }
+%}
+
 %typemap(out) std::array< vec_n<3, long>, 2 > {
     $result = PyTuple_New(2);
 	for (unsigned j = 0; j < 2; ++j) {

@@ -31,7 +31,7 @@ void require_triangle_voxelizer(voxelizer_backend backend) {
 }
 triangle_voxelizer::triangle_voxelizer(const voxelizer_options& options) : impl_(new implementation(options)) {}
 triangle_voxelizer::~triangle_voxelizer() = default;
-void triangle_voxelizer::Convert(const std::vector<voxel_triangle>& input,
+void triangle_voxelizer::Convert(buffer_view<const voxel_triangle> input,
                                 chunked_voxel_storage& storage, double epsilon,
                                 const chunked_voxel_storage* domain,
                                 voxelization_statistics* statistics) {
@@ -60,7 +60,7 @@ void triangle_voxelizer::Convert(const std::vector<voxel_triangle>& input,
     if (!std::isfinite(epsilon)) throw std::invalid_argument("Invalid voxelizer epsilon in voxel units");
 
     // Translate before uploading to retain precision for georeferenced models.
-    std::vector<double> triangles;
+    arena_vector<double> triangles;
     triangles.reserve(input.size()*9);
     for (const auto& triangle : input) {
         for (int i = 0; i < 9; ++i) {
@@ -73,7 +73,7 @@ void triangle_voxelizer::Convert(const std::vector<voxel_triangle>& input,
     // Broad phase: only enumerate chunks in each triangle's clipped AABB.
     // Sort pairs by chunk to build short, contiguous triangle lists for the fine pass.
     using pair = std::pair<size_t, int>;
-    std::vector<pair> candidates;
+    arena_vector<pair> candidates;
     for (size_t t = 0; t < input.size(); ++t) {
         size_t lo[3], hi[3];
         bool outside = false;
@@ -101,7 +101,7 @@ void triangle_voxelizer::Convert(const std::vector<voxel_triangle>& input,
         return make_vec(index % counts.get(0), (index/counts.get(0)) % counts.get(1),
                         index/(counts.get(0)*counts.get(1)));
     };
-    std::vector<int> ids, origins;
+    arena_vector<int> ids, origins;
     ids.reserve(candidates.size()); origins.reserve(candidates.size()*3);
     for (const auto& p : candidates) {
         ids.push_back(p.second);
@@ -109,7 +109,7 @@ void triangle_voxelizer::Convert(const std::vector<voxel_triangle>& input,
         for (int a = 0; a < 3; ++a) origins.push_back(int(c.get(a)));
     }
 
-    std::vector<unsigned char> hits(candidates.size());
+    arena_vector<unsigned char> hits(candidates.size());
     const auto candidates_ms = elapsed();
     impl_->backend->coarse(triangles, ids, origins, cs, epsilon, hits);
     const auto coarse_ms = elapsed();
@@ -119,8 +119,8 @@ void triangle_voxelizer::Convert(const std::vector<voxel_triangle>& input,
         statistics->candidate_pairs = candidates.size();
     }
     ids.clear(); origins.clear();
-    std::vector<int> offsets{0};
-    std::vector<vec_n<3, size_t>> active;
+    arena_vector<int> offsets{0};
+    arena_vector<vec_n<3, size_t>> active;
     size_t previous = std::numeric_limits<size_t>::max();
     for (size_t i = 0; i < candidates.size(); ++i) {
         if (!hits[i]) continue;
@@ -135,8 +135,8 @@ void triangle_voxelizer::Convert(const std::vector<voxel_triangle>& input,
     }
     if (active.empty()) return;
     offsets.push_back(kernel_size(ids.size()));
-    std::vector<pair>().swap(candidates);
-    std::vector<unsigned char>().swap(hits);
+    arena_vector<pair>().swap(candidates);
+    arena_vector<unsigned char>().swap(hits);
     ids.shrink_to_fit();
     origins.shrink_to_fit();
 
@@ -155,9 +155,9 @@ void triangle_voxelizer::Convert(const std::vector<voxel_triangle>& input,
     impl_->backend->prepare_details(ids);
     for (size_t start = 0; start < active.size(); start += batch_chunks) {
         const size_t n = std::min(batch_chunks, active.size()-start);
-        std::vector<int> batch_offsets(offsets.begin()+start, offsets.begin()+start+n+1);
-        std::vector<int> batch_origins(origins.begin()+3*start, origins.begin()+3*(start+n));
-        std::vector<unsigned char> occupancy(n*bytes_per_chunk);
+        arena_vector<int> batch_offsets(offsets.begin()+start, offsets.begin()+start+n+1);
+        arena_vector<int> batch_origins(origins.begin()+3*start, origins.begin()+3*(start+n));
+        arena_vector<unsigned char> occupancy(n*bytes_per_chunk);
         impl_->backend->detailed(batch_offsets, batch_origins, cs, epsilon, occupancy);
         const auto detailed_ms = elapsed();
         if (statistics) statistics->detailed_ms += detailed_ms;

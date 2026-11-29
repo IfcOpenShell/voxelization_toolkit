@@ -3,6 +3,9 @@
 
 #include <stdexcept>
 #include <new>
+#ifndef VOXEL_CUDA_PLUGIN
+#include "storage_arena.h"
+#endif
 
 namespace {
 #define VOXEL_KERNEL_INLINE RAJA_HOST_DEVICE inline
@@ -16,14 +19,32 @@ using resource = RAJA::resources::Resource;
 template<class T> class buffer {
     resource resource_;
     T* data_;
+#ifndef VOXEL_CUDA_PLUGIN
+    arena_vector<T> host_;
+#endif
 public:
-    buffer(resource r, size_t size, const T* source = nullptr) : resource_(r), data_(r.allocate<T>(size)) {
+    buffer(resource r, size_t size, const T* source = nullptr) : resource_(r), data_(nullptr) {
+#ifdef VOXEL_CUDA_PLUGIN
+        data_ = r.allocate<T>(size);
+#else
+        host_.resize(size);
+        data_ = host_.data();
+#endif
         if (size && !data_) throw std::bad_alloc();
         try { if (source) resource_.memcpy(data_,source,size*sizeof(T)); }
-        catch (...) { resource_.deallocate(data_); throw; }
+        catch (...) {
+#ifdef VOXEL_CUDA_PLUGIN
+            resource_.deallocate(data_);
+#endif
+            throw;
+        }
     }
-    buffer(resource r, const std::vector<T>& source) : buffer(r,source.size(),source.data()) {}
-    ~buffer() { resource_.deallocate(data_); }
+    buffer(resource r, buffer_view<const T> source) : buffer(r,source.size(),source.data()) {}
+    ~buffer() {
+#ifdef VOXEL_CUDA_PLUGIN
+        resource_.deallocate(data_);
+#endif
+    }
     buffer(const buffer&) = delete;
     buffer& operator=(const buffer&) = delete;
     T* data() const { return data_; }
@@ -98,9 +119,9 @@ public:
         if (device != 0) throw std::invalid_argument("CPU execution requires device 0");
 #endif
     }
-    void coarse(const std::vector<double>& triangles, const std::vector<int>& ids,
-                const std::vector<int>& origins, int cs, double epsilon,
-                std::vector<unsigned char>& hits) override {
+    void coarse(buffer_view<const double> triangles, buffer_view<const int> ids,
+                buffer_view<const int> origins, int cs, double epsilon,
+                buffer_view<unsigned char> hits) override {
         triangles_ = std::make_unique<buffer<double>>(resource_,triangles);
         buffer<int> triangle_ids(resource_,ids), chunk_origins(resource_,origins);
         buffer<unsigned char> output(resource_,hits.size());
@@ -111,11 +132,11 @@ public:
         resource_.memcpy(hits.data(),out,hits.size());
         resource_.wait();
     }
-    void prepare_details(const std::vector<int>& ids) override {
+    void prepare_details(buffer_view<const int> ids) override {
         ids_ = std::make_unique<buffer<int>>(resource_,ids);
     }
-    void detailed(const std::vector<int>& offsets, const std::vector<int>& origins,
-                  int cs, double epsilon, std::vector<unsigned char>& occupancy) override {
+    void detailed(buffer_view<const int> offsets, buffer_view<const int> origins,
+                  int cs, double epsilon, buffer_view<unsigned char> occupancy) override {
         buffer<int> chunk_offsets(resource_,offsets), chunk_origins(resource_,origins);
         buffer<unsigned char> output(resource_,occupancy.size());
         const auto t = triangles_->data();

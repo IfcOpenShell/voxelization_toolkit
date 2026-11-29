@@ -9,7 +9,7 @@ class chunked_voxel_storage;
 
 // Packed little-endian scalars, XYZ vertices and three indices per triangle.
 // Optional format names override raw-byte defaults and validate typed buffers.
-std::vector<voxel_triangle> decode_indexed_geometry(const binary_buffer& vertices,
+arena_vector<voxel_triangle> decode_indexed_geometry(const binary_buffer& vertices,
     const binary_buffer& indices,const std::string& vertex_type = "",const std::string& index_type = "");
 struct indexed_voxelization_options {
     double voxel_size = .05;

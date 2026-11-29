@@ -39,7 +39,7 @@ struct queue_type {};
 
 template<>
 struct queue_type<6> {
-	typedef std::deque<traversal_queue_elem_t> type;
+	typedef std::deque<traversal_queue_elem_t, arena_allocator<traversal_queue_elem_t>> type;
 };
 
 struct smaller_distance {
@@ -55,7 +55,7 @@ struct smaller_distance_2 {
 };
 
 // A quick hack to match the deque interface
-class pc_with_pb : public std::priority_queue<traversal_queue_elem_t, std::vector<traversal_queue_elem_t>, smaller_distance> {
+class pc_with_pb : public std::priority_queue<traversal_queue_elem_t, arena_vector<traversal_queue_elem_t>, smaller_distance> {
 public:
 	void push_back(const traversal_queue_elem_t& e) {
 		push(e);
@@ -70,7 +70,7 @@ public:
 	}
 };
 
-class ms_with_pb : public std::multiset<traversal_queue_elem_t, smaller_distance_2> {
+class ms_with_pb : public std::multiset<traversal_queue_elem_t, smaller_distance_2, arena_allocator<traversal_queue_elem_t>> {
 public:
 	void push_back(const traversal_queue_elem_t& e) {
 		insert(e);

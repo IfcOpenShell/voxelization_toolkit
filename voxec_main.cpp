@@ -24,6 +24,7 @@ int main(int argc, char** argv) {
         ("execution-mode", po::value<std::string>()->default_value("single_pass"), "voxelizer execution mode: two_pass or single_pass")
         ("backend", po::value<std::string>()->default_value("cpu"), "executor: cpu or cuda (optional plugin)")
         ("device", po::value<int>()->default_value(0), "CUDA device ordinal")
+        ("storage-dir", po::value<std::string>(), "existing directory for temporary memory-mapped allocations")
 		("mesh", "emit obj mesh for the last instruction")
 		("with-pointcloud", "emit point cloud for every voxel grid variable")
 		("no-vox", "do not write binary dumps")
@@ -81,6 +82,10 @@ int main(int argc, char** argv) {
 	if (vmap.count("padding")) {
 		set_padding(vmap["padding"].as<size_t>());
 	}
+    if (vmap.count("storage-dir")) {
+        try { set_storage_dir(vmap["storage-dir"].as<std::string>()); }
+        catch (const std::exception& e) { std::cerr << e.what() << std::endl; return 1; }
+    }
 
 	boost::optional<size_t> threads, chunk;
 
