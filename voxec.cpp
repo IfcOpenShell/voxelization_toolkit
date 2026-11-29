@@ -1,5 +1,4 @@
 // @todo erode for angle slabs
-// @todo finish memory mapped chunked storage and make default
 
 #include "voxec.h"
 #include "progress.h"

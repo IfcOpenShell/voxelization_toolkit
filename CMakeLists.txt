@@ -80,6 +80,9 @@ if(IFC_SUPPORT)
         message(FATAL_ERROR "Only IfcOpenShell 0.9 is supported (found ${IfcOpenShell_VERSION})")
     endif()
     set(SCHEMA_VERSIONS ${IFCOPENSHELL_SCHEMA_VERSIONS})
+    if(ENABLE_TESTS AND NOT "2x3" IN_LIST SCHEMA_VERSIONS)
+        message(FATAL_ERROR "IFC integration fixtures require an IfcOpenShell SDK with IFC2X3 support")
+    endif()
     set(IFC_LIBRARIES IfcOpenShell::IfcGeom IfcOpenShell::IfcParse IfcOpenShell::geometry_kernel_opencascade)
     message(STATUS "IfcOpenShell ${IfcOpenShell_VERSION}; schemas: ${SCHEMA_VERSIONS}")
 endif()
@@ -216,14 +219,18 @@ if (ENABLE_TESTS)
 file(GLOB test_filenames tests/*.cpp)
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test-work")
 file(COPY tests/fixtures DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/tests")
+set(OCCT_TESTS test_box_surface test_covering test_edges test_fill_gaps
+    test_foundation test_hierarchical_traversal test_normal test_offset
+    test_parser_assert test_parser_prop_filter test_pca test_space_ids
+    test_triangle_voxelizer test_validate test_volume test_voxelizer test_wall)
+set(IFC_TESTS test_covering test_foundation test_parser_assert
+    test_parser_prop_filter test_space_ids test_wall)
 foreach(filename ${test_filenames})
     get_filename_component(test_name ${filename} NAME_WE)
-    file(READ "${filename}" test_source)
-    if(NOT OCCT_SUPPORT AND NOT test_name STREQUAL "test_static_storage"
-       AND test_source MATCHES "BRep|gp_|TopoDS|[/\"]voxelizer\\.h|processor\\.h")
+    if(NOT OCCT_SUPPORT AND test_name IN_LIST OCCT_TESTS)
         continue() # These tests exercise the optional OCCT feature.
     endif()
-    if(NOT IFC_SUPPORT AND test_name MATCHES "^(test_covering|test_foundation|test_parser_assert|test_parser_prop_filter|test_space_ids|test_wall)$")
+    if(NOT IFC_SUPPORT AND test_name IN_LIST IFC_TESTS)
         continue()
     endif()
     if(test_name STREQUAL "test_memmap")
@@ -254,12 +261,6 @@ foreach(filename ${test_filenames})
     if(WIN32 AND IFC_SUPPORT AND IFCOPENSHELL_ROOT)
         set_tests_properties("${test_name}" PROPERTIES ENVIRONMENT_MODIFICATION
             "PATH=path_list_prepend:${IFCOPENSHELL_ROOT}/_installed-vs2022-x64/bin;PATH=path_list_prepend:${OpenCASCADE_BINARY_DIR}")
-    endif()
-    if(IFC_SUPPORT AND NOT "2x3" IN_LIST SCHEMA_VERSIONS
-       AND test_name MATCHES "^(test_parser_assert|test_parser_prop_filter|test_space_ids)$")
-        # These integration fixtures are IFC2X3; do not report them as passing
-        # when the supplied dependency was compiled without that schema.
-        set_tests_properties("${test_name}" PROPERTIES DISABLED TRUE)
     endif()
 endforeach()
 endif()
