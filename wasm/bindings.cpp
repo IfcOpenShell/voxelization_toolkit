@@ -1,7 +1,6 @@
 #include "voxec.h"
 #include <emscripten/emscripten.h>
 #include <nlohmann/json.hpp>
-#include <BRepTools_ShapeSet.hxx>
 #include <cmath>
 #include <limits>
 #include <unordered_map>
@@ -63,8 +62,7 @@ void assign(scope_map& scope,const argument_spec& spec,const json& input,invocat
         auto& stored=lookup(id);
         auto& value=stored.value;
         if((permits(spec,"buffer") && get_value_opt_<binary_buffer>(value))
-            || (permits(spec,"voxels") && get_value_opt_<chunked_voxel_storage*>(value))
-            || (permits(spec,"surfaceset") && get_value_opt_<geometry_collection_t*>(value))) {
+            || (permits(spec,"voxels") && get_value_opt_<chunked_voxel_storage*>(value))) {
             scope[spec.name]=value;
             if(stored.owner) lifetime.geometry.push_back(stored.owner);
             return;
@@ -85,26 +83,11 @@ void assign(scope_map& scope,const argument_spec& spec,const json& input,invocat
     if(input.is_array() && permits(spec,"sequence")) {
         scope[spec.name]=function_arg_value_type(input.get<std::vector<std::string>>()); return;
     }
-    if(input.is_string() && permits(spec,"surfaceset")) {
-        std::stringstream stream(input.get<std::string>());
-        BRepTools_ShapeSet shapes;
-        shapes.Read(stream);
-        if(!shapes.NbShapes()) throw std::invalid_argument("No shapes in serialized geometry");
-        const auto shape=shapes.Shape(shapes.NbShapes());
-        BRepMesh_IncrementalMesh mesh(shape,.001);
-        BRep_Builder builder; TopoDS_Compound compound;
-        builder.MakeCompound(compound); builder.Add(compound,shape);
-        auto pointer=new geometry_collection_t{{{nullptr,0},compound}};
-        lifetime.geometry.push_back(own(pointer));
-        scope[spec.name]=pointer; return;
-    }
     throw std::invalid_argument("Expected " + spec.type + " for argument " + spec.name);
 }
 json encode_result(const symbol_value& value) {
     if(auto pointer=get_value_opt_<chunked_voxel_storage*>(value))
         return {{"kind","voxels"},{"handle",store({value,own(*pointer)})}};
-    if(auto pointer=get_value_opt_<geometry_collection_t*>(value))
-        return {{"kind","geometry"},{"handle",store({value,own(*pointer)})}};
     if(auto number=get_value_opt_<int>(value)) return {{"kind","value"},{"value",*number}};
     if(auto number=get_value_opt_<double>(value)) return {{"kind","value"},{"value",*number}};
     if(auto text=get_value_opt_<std::string>(value)) return {{"kind","value"},{"value",*text}};
@@ -115,7 +98,6 @@ json encode_result(const symbol_value& value) {
 template<class Work> const char* protect(Work work) noexcept {
     try { response=work().dump(); }
     catch(const std::exception& error) { response=json{{"error",error.what()}}.dump(); }
-    catch(const Standard_Failure& error) { response=json{{"error",error.GetMessageString() ? error.GetMessageString() : "OCCT failure"}}.dump(); }
     catch(...) { response=json{{"error","Unknown WASM command failure"}}.dump(); }
     return response.c_str();
 }

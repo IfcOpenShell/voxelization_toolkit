@@ -120,7 +120,11 @@ std::unique_ptr<chunked_voxel_storage> voxelize_indexed_geometry(const binary_bu
     }
     auto result=std::make_unique<chunked_voxel_storage>(lower[0],lower[1],lower[2],options.voxel_size,
         dimensions[0],dimensions[1],dimensions[2],options.chunk_size,desc);
-    triangle_voxelizer(options.execution).Convert(triangles,*result,options.epsilon);
+    if(options.execution.execution_mode == voxelizer_execution_mode::single_pass) {
+        if(options.execution.backend != voxelizer_backend::cpu || options.execution.device != 0)
+            throw std::invalid_argument("single_pass requires CPU execution and device 0");
+        rasterize_single_pass(triangles,*result,options.epsilon);
+    } else triangle_voxelizer(options.execution).Convert(triangles,*result,options.epsilon);
     if(options.method == "volume" && result->count()) {
         std::unique_ptr<chunked_voxel_storage> filled(traversal_voxel_filler_inverse_with_input()(result.get()));
         if(result->value_bits() == 1) result=std::move(filled);

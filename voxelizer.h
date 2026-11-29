@@ -1,6 +1,8 @@
 #ifndef VOXELIZER_H
 #define VOXELIZER_H
 
+#include "voxel_features.h"
+#ifdef WITH_OCCT
 #include "storage.h"
 #include "polyfill.h"
 #include "triangle_voxelizer.h"
@@ -428,7 +430,7 @@ public:
 	}
 
 	void Convert() {
-        if (options_.algorithm == voxelizer_algorithm::two_pass) {
+        if (options_.execution_mode == voxelizer_execution_mode::two_pass) {
             std::vector<voxel_triangle> triangles;
             append_voxel_triangles(shape_, triangles);
             triangle_voxelizer(options_).Convert(triangles, *ds_, eps_);
@@ -445,4 +447,5 @@ public:
 	}
 };
 
+#endif // WITH_OCCT
 #endif

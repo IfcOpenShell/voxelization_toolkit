@@ -1,18 +1,10 @@
 #include "../voxelizer.h"
 #include "../writer.h"
 #include "../processor.h"
-#ifdef IFCOPENSHELL_08
 #include "../voxec.h"
-#endif
 
 #ifdef WITH_IFC
-#include <ifcparse/IfcFile.h>
-#ifdef IFCOPENSHELL_05
-#include <ifcgeom/IfcGeomIterator.h>
-using namespace Ifc2x3;
-#elif !defined(IFCOPENSHELL_08)
-#include <ifcgeom_schema_agnostic/IfcGeomIterator.h>
-#endif
+#include <ifcparse/file.h>
 #endif
 
 #include <BRep_Builder.hxx>
@@ -27,21 +19,17 @@ using namespace Ifc2x3;
 #define DIRSEP "/"
 #endif
 
-#if defined(WITH_IFC) && !defined(IFCOPENSHELL_05)
 TEST(Voxelization, IfcSpaceIds) {
-#ifdef IFCOPENSHELL_08
-    Logger::Root().SetOutput(&std::cerr, &std::cerr);
+    ifcopenshell::logger::root().set_output(&std::cerr, &std::cerr);
     json_logger::register_output(json_logger::FMT_TEXT, &std::cerr);
-#endif
 	const std::string input_filename = ".." DIRSEP "tests" DIRSEP "fixtures" DIRSEP "duplex.ifc";
 
-	IfcParse::IfcFile ifc_file(input_filename);
+	ifcopenshell::file ifc_file(input_filename);
 
 	const double d = 0.5;
 
 	ASSERT_TRUE(ifc_file.good());
 
-#ifdef IFCOPENSHELL_08
 	filtered_files_t files;
 	files.files.push_back(&ifc_file);
 	scope_map arguments;
@@ -50,33 +38,6 @@ TEST(Voxelization, IfcSpaceIds) {
 	std::unique_ptr<geometry_collection_t> geometry(
 		boost::get<geometry_collection_t*>(op_create_geometry<chunked_voxel_storage>{}.invoke(arguments)));
 	geometry_collection_t& geoms = *geometry;
-#else
-	IfcGeom::IteratorSettings settings_surface;
-	settings_surface.set(IfcGeom::IteratorSettings::DISABLE_TRIANGULATION, true);
-	settings_surface.set(IfcGeom::IteratorSettings::USE_WORLD_COORDS, true);
-
-	IfcGeom::entity_filter ef;
-	ef.include = true;
-	ef.entity_names = { "IfcSpace" };
-	ef.traverse = false;
-
-	auto filters = std::vector<IfcGeom::filter_t>({ ef });
-
-	IfcGeom::Iterator it(settings_surface, &ifc_file, filters, 1);
-
-	ASSERT_TRUE(it.initialize());
-
-	geometry_collection_t geoms;
-
-	while (true) {
-		TopoDS_Compound C = it.get_native()->geometry().as_compound();
-		BRepMesh_IncrementalMesh(C, 0.001);
-		geoms.push_back({ {&ifc_file, it.get_native()->id()}, C });
-		if (!it.next()) {
-			break;
-		}
-	}
-#endif
 	
 	Bnd_Box global_bounds;
 	for (auto& P : geoms) {
@@ -108,6 +69,3 @@ TEST(Voxelization, IfcSpaceIds) {
 	obj_export_helper oeh{ fs };
 	storage->obj_export(oeh, false, true);
 }
-#else
-TEST(Voxelization, DISABLED_IfcSpaceIds) {}
-#endif

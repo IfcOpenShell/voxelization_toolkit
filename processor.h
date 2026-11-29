@@ -1,6 +1,8 @@
 #ifndef PROCESSOR_H
 #define PROCESSOR_H
 
+#include "voxel_features.h"
+#ifdef WITH_OCCT
 #include "traversal.h"
 #include "factory.h"
 #include "storage.h"
@@ -16,24 +18,9 @@
 
 #ifdef WITH_IFC
 
-#ifdef IFCOPENSHELL_08
-#include <ifcgeom/IfcGeomElement.h>
+#include <ifcgeom/element.h>
 
-typedef IfcGeom::BRepElement elem_t;
-#else
-#ifdef IFCOPENSHELL_07
-#include <ifcparse/IfcLogger.h>   // @todo < commit in IfcopenShell
-#include <ifcgeom_schema_agnostic/IfcGeomElement.h>
-
-typedef IfcGeom::BRepElement elem_t;
-#else
-#include <map>                    // @todo < commit in IfcopenShell
-#include <ifcparse/IfcLogger.h>   // @todo < commit in IfcopenShell
-#include <ifcgeom/IfcGeomElement.h>
-
-typedef IfcGeom::BRepElement<double> elem_t;
-#endif
-#endif
+typedef ifcopenshell::geom::native_element elem_t;
 #endif
 
 typedef TopoDS_Shape geometry_t;
@@ -203,7 +190,7 @@ public:
 		int N = std::distance(a, b);
 		int n = 0;
         std::unique_ptr<triangle_voxelizer> portable;
-        if (voxelizer_options_.algorithm == voxelizer_algorithm::two_pass) {
+        if (voxelizer_options_.execution_mode == voxelizer_execution_mode::two_pass) {
             portable = std::make_unique<triangle_voxelizer>(voxelizer_options_);
             if (!volume.y) {
                 std::vector<voxel_triangle> triangles;
@@ -371,5 +358,9 @@ public:
 	}
 };
 
+
+#else
+struct geometry_collection_t;
+#endif // WITH_OCCT
 
 #endif

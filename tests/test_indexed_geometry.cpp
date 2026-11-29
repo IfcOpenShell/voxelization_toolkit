@@ -1,4 +1,5 @@
 #include "../voxec.h"
+#include "../polyfill.h"
 #include <gtest/gtest.h>
 #include <limits>
 namespace {
@@ -16,6 +17,8 @@ TEST(IndexedGeometry, OwnedBuffersAndIndependentOccupancyReference) {
     ASSERT_EQ(triangles.size(),12);
     EXPECT_DOUBLE_EQ(triangles[0][0],double(vertices[0]));
     indexed_voxelization_options options; options.voxel_size=.25; options.chunk_size=4; options.padding=4;
+    for(const auto& execution_mode: {"single_pass","two_pass"}) {
+    options.execution=select_voxelizer(execution_mode);
     auto actual=voxelize_indexed_geometry(v,i,options);
     EXPECT_EQ(actual->count(),98);
     const auto extent=actual->extents();
@@ -28,6 +31,7 @@ TEST(IndexedGeometry, OwnedBuffersAndIndependentOccupancyReference) {
             if(triBoxOverlap(center,half,points)) { expected=true; break; }
         }
         ASSERT_EQ(actual->Get(make_vec(x,y,z)),expected);
+    }
     }
 }
 TEST(IndexedGeometry, TypedFormatsVolumeAndRegistry) {
@@ -66,5 +70,21 @@ TEST(IndexedGeometry, RejectsMalformedAndUnsupportedInputs) {
     EXPECT_THROW(voxelize_indexed_geometry(v,i,options),std::out_of_range);
     options.voxel_size=1.e-8; options.chunk_size=4;
     EXPECT_THROW(voxelize_indexed_geometry(v,i,options),std::length_error);
+}
+TEST(IndexedGeometry, ExecutionModesAndOptionalCommands) {
+    EXPECT_EQ(select_voxelizer().execution_mode,voxelizer_execution_mode::single_pass);
+    EXPECT_THROW(select_voxelizer("existing"),std::runtime_error);
+    EXPECT_THROW(select_voxelizer("single_pass","cuda"),std::invalid_argument);
+    const auto& commands=voxel_operation_map::map();
+    EXPECT_EQ(commands.count("voxelize_indexed"),1);
+#ifdef WITH_OCCT
+    EXPECT_EQ(commands.count("voxelize"),1);
+#else
+    for(const auto& name:{"voxelize","plane","halfspace","dump_surfaces","local_sweep","local_move","hierarchical_traversal"})
+        EXPECT_EQ(commands.count(name),0) << name;
+#endif
+#ifndef WITH_IFC
+    EXPECT_EQ(commands.count("parse"),0);
+#endif
 }
 }

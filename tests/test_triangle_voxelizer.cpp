@@ -50,13 +50,13 @@ protected:
 };
 
 TEST(VoxelizerSelection, ValidatesNamesAndUnavailableBackend) {
-    EXPECT_EQ(select_voxelizer("existing").algorithm, voxelizer_algorithm::existing);
+    EXPECT_EQ(select_voxelizer("single_pass").execution_mode, voxelizer_execution_mode::single_pass);
     EXPECT_EQ(select_voxelizer().backend, voxelizer_backend::cpu);
-    EXPECT_EQ(select_voxelizer().algorithm, voxelizer_algorithm::existing);
+    EXPECT_EQ(select_voxelizer().execution_mode, voxelizer_execution_mode::single_pass);
     EXPECT_THROW(select_voxelizer("typo"), std::runtime_error);
     EXPECT_THROW(select_voxelizer("two_pass", "auto"), std::runtime_error);
     EXPECT_THROW(select_voxelizer("two_pass", "cuda", -1), std::invalid_argument);
-    EXPECT_THROW(select_voxelizer("existing", "cuda"), std::invalid_argument);
+    EXPECT_THROW(select_voxelizer("single_pass", "cuda"), std::invalid_argument);
     EXPECT_TRUE(triangle_voxelizer_available());
 
 }

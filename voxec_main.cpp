@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
 		("size,d", po::value<double>(), "voxel size in meters")
 		("padding,p", po::value<size_t>(), "padding around geometry bounding box (default=32)")
 		("chunk,c", po::value<size_t>(), "chunk size in number of voxels")
-        ("voxelizer", po::value<std::string>()->default_value("existing"), "voxelizer algorithm: two_pass or existing")
+        ("execution-mode", po::value<std::string>()->default_value("single_pass"), "voxelizer execution mode: two_pass or single_pass")
         ("backend", po::value<std::string>()->default_value("cpu"), "executor: cpu or cuda (optional plugin)")
         ("device", po::value<int>()->default_value(0), "CUDA device ordinal")
 		("mesh", "emit obj mesh for the last instruction")
@@ -138,15 +138,19 @@ int main(int argc, char** argv) {
 
 	try {
 		run(tree, d, threads.get_value_or(1), chunk.get_value_or(128), with_mesh, quiet, no_vox, with_pointcloud,
-            vmap["voxelizer"].as<std::string>(), vmap["backend"].as<std::string>(), vmap["device"].as<int>());
+            vmap["execution-mode"].as<std::string>(), vmap["backend"].as<std::string>(), vmap["device"].as<int>());
 	} catch (const std::exception& e) {
 		error = std::string(e.what());
+
+#ifdef WITH_OCCT
 	} catch (const Standard_Failure& e) {
 		if (e.GetMessageString()) {
 			error = std::string(e.GetMessageString());
 		} else {
 			error.emplace();
 		}
+
+#endif
 	} catch (...) {
 		error.emplace();
 	}

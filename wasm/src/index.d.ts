@@ -1,5 +1,5 @@
 export type BufferInput = ArrayBuffer | ArrayBufferView;
-export type Argument = number | string | string[] | BufferInput | VoxelGrid | Geometry | null;
+export type Argument = number | string | string[] | BufferInput | VoxelGrid | null;
 export interface GridInfo {
   voxelSize: number; chunkSize: number; valueBits: number; count: number;
   origin: number[]; extents: number[]; gridOffset: number[];
@@ -13,18 +13,17 @@ export class VoxelGrid {
   get(x: number, y: number, z: number): boolean | number | number[] | null;
   dispose(): void;
 }
-export class Geometry { private constructor(); readonly disposed: boolean; dispose(): void; }
 export interface IndexedOptions {
   VOXELSIZE?: number; CHUNKSIZE?: number;
   type?: 'bit' | 'uint8' | 'uint32' | 'normal_curvature';
   method?: 'surface' | 'volume'; vertex_type?: 'float32' | 'float64';
   index_type?: 'uint8' | 'uint16' | 'uint32' | 'int32';
-  backend?: 'cpu'; device?: 0; epsilon?: number;
+  execution_mode?: 'single_pass' | 'two_pass'; backend?: 'cpu'; device?: 0; epsilon?: number;
 }
 export interface VoxelToolkit {
   readonly liveHandles: number;
   commands(): Record<string, {name: string; type: string; required: boolean}[]>;
-  run(name: string, args?: Argument[], kwargs?: Record<string, Argument>): number | string | string[] | VoxelGrid | Geometry | undefined;
+  run(name: string, args?: Argument[], kwargs?: Record<string, Argument>): number | string | string[] | VoxelGrid | undefined;
   voxelizeIndexed(vertices: BufferInput, indices: BufferInput, options?: IndexedOptions): VoxelGrid;
   writeFile(path: string, input: BufferInput): void;
   readFile(path: string): Uint8Array;

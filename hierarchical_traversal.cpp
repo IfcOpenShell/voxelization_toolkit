@@ -69,47 +69,7 @@ bool known_exterior(const std::vector<level>& history, size_t at, grid_index p, 
     }
 }
 
-// CPU counterpart for the existing algorithm. Restrict the existing triangle/box
-// predicate to preallocated domain chunks; never rasterize the whole fine grid.
-void rasterize(const std::vector<voxel_triangle>& triangles, chunked_voxel_storage& barrier,
-               const chunked_voxel_storage& domain, double epsilon) {
-    const size_t cs = barrier.chunk_size();
-    const double size = barrier.voxel_size();
-    const auto extent = barrier.extents();
-    double half[3] = {size/2+epsilon,size/2+epsilon,size/2+epsilon};
-    for (const auto& triangle : triangles) {
-        grid_index lo, hi;
-        bool outside = false;
-        for (int a = 0; a < 3; ++a) {
-            const double low = (std::min({triangle[a],triangle[3+a],triangle[6+a]})-barrier.origin().get(a)-epsilon)/size;
-            const double high = (std::max({triangle[a],triangle[3+a],triangle[6+a]})-barrier.origin().get(a)+epsilon)/size;
-            if (high < 0 || low > double(extent.get(a))) { outside = true; break; }
-            lo.get(a) = size_t(std::max(0.,std::ceil(low)-1.));
-            hi.get(a) = size_t(std::min(double(extent.get(a)-1),std::floor(high)));
-        }
-        if (outside) continue;
-        const auto first = lo/cs, last = hi/cs;
-        double vertices[3][3];
-        for (int i = 0; i < 3; ++i) for (int a = 0; a < 3; ++a) vertices[i][a] = triangle[3*i+a];
-        for (size_t z = first.get(2); z <= last.get(2); ++z)
-            for (size_t y = first.get(1); y <= last.get(1); ++y)
-                for (size_t x = first.get(0); x <= last.get(0); ++x) {
-                    const auto c = make_vec(x,y,z);
-                    if (!domain.get_chunk(c)) continue;
-                    const auto begin = lo.maximum(c*cs);
-                    const auto end = hi.minimum((c+size_t(1))*cs-size_t(1));
-                    for (size_t k = begin.get(2); k <= end.get(2); ++k)
-                        for (size_t j = begin.get(1); j <= end.get(1); ++j)
-                            for (size_t i = begin.get(0); i <= end.get(0); ++i) {
-                                const auto p = make_vec(i,j,k);
-                                if (barrier.Get(p)) continue;
-                                double center[3];
-                                barrier.GetCenter(i,j,k,center[0],center[1],center[2]);
-                                if (triBoxOverlap(center,half,vertices)) barrier.Set(p);
-                            }
-                }
-    }
-}
+
 }
 
 std::unique_ptr<chunked_voxel_storage> hierarchical_traversal(
@@ -156,7 +116,7 @@ std::unique_ptr<chunked_voxel_storage> hierarchical_traversal(
     history.push_back(std::move(coarse));
 
     std::unique_ptr<triangle_voxelizer> portable;
-    if (options.levels && options.voxelizer.algorithm == voxelizer_algorithm::two_pass)
+    if (options.levels && options.voxelizer.execution_mode == voxelizer_execution_mode::two_pass)
         portable = std::make_unique<triangle_voxelizer>(options.voxelizer);
     size_t scale = 1;
     const size_t cs = input.chunk_size(), capacity = multiply(multiply(cs,cs),cs);
@@ -197,7 +157,7 @@ std::unique_ptr<chunked_voxel_storage> hierarchical_traversal(
         std::unique_ptr<chunked_voxel_storage> barrier(fine.exterior->empty_copy());
         for (const auto& c : fine.chunks) barrier->ensure_continuous_chunk(c);
         if (portable) portable->Convert(triangles,*barrier,options.epsilon,fine.exterior.get());
-        else rasterize(triangles,*barrier,*fine.exterior,options.epsilon);
+        else rasterize_single_pass(triangles,*barrier,options.epsilon,fine.exterior.get());
 
         auto& exterior = *fine.exterior;
         const auto fine_extent = exterior.extents();

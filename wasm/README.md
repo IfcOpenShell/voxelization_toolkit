@@ -1,9 +1,10 @@
 # voxec WebAssembly
 
 Handwritten C and JavaScript bindings expose the voxec command registry. This
-build includes CPU voxelization, storage, traversal and geometry operations.
-It deliberately excludes IfcOpenShell and CUDA. OCCT remains a build dependency
-for the existing geometry commands; indexed triangles do not need OCCT shapes.
+build includes CPU indexed voxelization, storage and voxel traversal operations.
+It excludes OCCT, IfcOpenShell and CUDA. Shape-based commands (`voxelize`, `plane`,
+`halfspace`, `dump_surfaces`, `local_sweep`, `local_move`, and the surfaces-based
+`hierarchical_traversal` command) are not registered.
 There is no SWIG, Embind or generated TypeScript binding layer.
 
 ## Build and test
@@ -19,8 +20,8 @@ npm test
 npm pack
 ```
 
-The Dockerfile pins Emscripten 5.0.7 and builds static Boost, headless OCCT and
-RAJA dependencies. Versions are recorded in `sources.lock.json`. The first build
+The Dockerfile pins Emscripten 5.0.7 and builds static Boost and RAJA dependencies,
+with Eigen headers. Versions are recorded in `sources.lock.json`. The first build
 takes several minutes; subsequent builds reuse dependency layers and compiled
 objects. WASM-specific cache IDs keep these objects separate from native builds.
 `VOXEL_WASM_DIR` can override the artifact directory used by `npm run stage`.
@@ -61,13 +62,16 @@ For byte indices pass `{ index_type: 'uint8' }`. Nonzero byte offsets and view
 lengths are respected. Input bytes are copied; callers can reuse their arrays
 after the synchronous operation returns. See the [format contract](../README.md#voxelize_indexed).
 
+Pass `{ execution_mode: 'single_pass' }` for direct triangle rasterization, or
+`{ execution_mode: 'two_pass' }` for coarse allocation followed by detailed tests.
+Indexed input retains `two_pass` as its default. Both modes execute on CPU.
+
 ## Other commands and object lifetime
 
 `toolkit.commands()` returns command argument metadata, and
 `toolkit.run(name, positionalArray, keywordObject)` invokes a command. Strings,
-numbers, string sequences, buffers and returned voxel/geometry objects are
-supported. Existing `voxelize` accepts serialized OCCT BRep shape sets, as the
-Python wrapper does. File commands use the instance's in-memory filesystem,
+numbers, string sequences, buffers and returned voxel objects are supported.
+File commands use the instance's in-memory filesystem,
 accessible through `writeFile`, `readFile` and `unlink`.
 
 Returned objects own native handles. Call `dispose()` explicitly; JavaScript GC
@@ -81,4 +85,4 @@ Calls execute synchronously on one CPU thread. Long operations should run in a
 Web Worker to keep a browser UI responsive. There is no GPU selection or dynamic
 plugin loading in this distribution. Vitest loads the actual compiled module;
 it checks voxel results, command composition, input views, errors, virtual files,
-handle aliases, repeated disposal and the absence of IFC commands.
+handle aliases, repeated disposal and the absence of OCCT and IFC commands.

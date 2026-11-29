@@ -15,8 +15,8 @@ int kernel_size(size_t n) {
 struct triangle_voxelizer::implementation {
     std::unique_ptr<triangle_backend> backend;
     explicit implementation(const voxelizer_options& options) {
-        if (options.algorithm != voxelizer_algorithm::two_pass)
-            throw std::invalid_argument("Triangle voxelizer requires the two-pass algorithm");
+        if (options.execution_mode != voxelizer_execution_mode::two_pass)
+            throw std::invalid_argument("Triangle voxelizer requires the two-pass execution_mode");
         if (options.device < 0) throw std::invalid_argument("Device must be non-negative");
         backend = options.backend == voxelizer_backend::cpu
             ? make_raja_backend(options.device) : make_plugin_backend(options.device);

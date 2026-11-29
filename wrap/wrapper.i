@@ -5,7 +5,13 @@
 #include <Python.h>
 #include <vector>
 #include <boost/algorithm/string.hpp>
+#include "voxel_features.h"
+#ifdef WITH_IFC
+#include <plugin/plugin.h>
+#endif
+#ifdef WITH_OCCT
 #include <BRepTools_ShapeSet.hxx>
+#endif
 #include "voxec.h"
 %}
 
@@ -261,6 +267,8 @@ void populate_scope(scope_map& scope, const argument_spec& spec, PyObject* obj) 
 	} else if (PyUnicode_Check(obj) && type_opts.find("string") != type_opts.end()) {
 		auto value = std::string(PyUnicode_AsUTF8(obj));
 		scope[spec.name] = value;
+
+#ifdef WITH_OCCT
 	} else if (PyUnicode_Check(obj) && type_opts.find("surfaceset") != type_opts.end()) {
 		auto str = std::string(PyUnicode_AsUTF8(obj));
 		std::stringstream stream(str);
@@ -277,6 +285,8 @@ void populate_scope(scope_map& scope, const argument_spec& spec, PyObject* obj) 
 			BB.Add(comp, shp);
 		}
 		scope[spec.name] = new geometry_collection_t{ {{nullptr, 0}, comp} };
+
+#endif
 	} else if (type_opts.find("voxels") != type_opts.end()) {
 		void* argp1;
 		auto res1 = SWIG_ConvertPtr(obj, &argp1, SWIGTYPE_p_chunked_voxel_storage, 0);
@@ -325,6 +335,14 @@ struct context {
 		scope[name] = v;
 	}
 };
+
+#ifdef WITH_IFC
+void configure_ifc_plugin_directory(const std::string& directory) {
+    auto paths = ifcopenshell::plugin::search_paths();
+    if (std::find(paths.begin(), paths.end(), directory) == paths.end()) paths.push_back(directory);
+    ifcopenshell::plugin::set_search_paths(paths);
+}
+#endif
 
 symbol_value run_(const std::string& name, PyObject *args, PyObject *kwargs, context* ctx = nullptr, bool silent=false) {
 	scope_map scope;

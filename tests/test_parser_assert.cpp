@@ -1,5 +1,4 @@
 #ifdef WITH_IFC
-#ifndef IFCOPENSHELL_05
 
 #include "../voxec.h"
 
@@ -87,5 +86,4 @@ TEST(Assert, EmptyVoxels) {
 	EXPECT_THROW(run(tree, 0.5, 1), assertion_error);
 }
 
-#endif
 #endif

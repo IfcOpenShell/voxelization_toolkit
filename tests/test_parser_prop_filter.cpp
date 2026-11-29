@@ -1,5 +1,4 @@
 #ifdef WITH_IFC
-#ifndef IFCOPENSHELL_05
 
 #include "../voxec.h"
 
@@ -44,5 +43,4 @@ TEST(Filters, PropertyFilter) {
 	ASSERT_EQ(scp.get_value<int>("nc"), 4);
 }
 
-#endif
 #endif

@@ -19,9 +19,10 @@ class BufferVoxelization(unittest.TestCase):
 
     def test_standard_typed_buffers_and_volume(self):
         v=array.array("d",VERTICES); i=array.array("H",INDICES)
-        self.assertEqual(voxec.run("count",self.mesh(v,i)),98)
-        self.assertEqual(voxec.run("count",self.mesh(v,i,method="volume")),125)
-        self.assertEqual(voxec.run("count",self.mesh(v,i,type="uint32")),98)
+        for mode in ("single_pass","two_pass"):
+            self.assertEqual(voxec.run("count",self.mesh(v,i,execution_mode=mode)),98)
+            self.assertEqual(voxec.run("count",self.mesh(v,i,method="volume",execution_mode=mode)),125)
+            self.assertEqual(voxec.run("count",self.mesh(v,i,type="uint32",execution_mode=mode)),98)
 
     def test_numpy_protocol_and_input_lifetime(self):
         import numpy as np  # Test-only dependency; the extension uses no NumPy API.

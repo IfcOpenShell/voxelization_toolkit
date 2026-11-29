@@ -32,7 +32,6 @@ export class VoxelGrid extends WasmValue {
     return value.owner.json(value.owner.module._voxec_grid_get(id, x, y, z));
   }
 }
-export class Geometry extends WasmValue {}
 
 function bufferView(value) {
   if (value instanceof ArrayBuffer) return { bytes: new Uint8Array(value), scalar: 0 };
@@ -108,7 +107,6 @@ class Toolkit {
       this.module.HEAPU8[pointer + bytes.length] = 0;
       const result = this.json(this.module._voxec_invoke(pointer));
       if (result.kind === 'voxels') return new VoxelGrid(internal, this, result.handle);
-      if (result.kind === 'geometry') return new Geometry(internal, this, result.handle);
       if (result.kind === 'void') return undefined;
       if (result.kind === 'value') return result.value;
       throw new Error('Unsupported WASM result');

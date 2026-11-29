@@ -60,8 +60,10 @@ ctest --test-dir build/native -C Release --output-on-failure
 cmake --install build/native --config Release --prefix build/install
 ```
 
-The default is the existing CPU voxelizer; select RAJA CPU with `--voxelizer two_pass`,
-or CUDA with `--voxelizer two_pass --backend cuda --device 0`.
+Native geometry defaults on: `OCCT_SUPPORT` requires OCCT and `IFC_SUPPORT`
+requires OCCT plus an IfcOpenShell 0.9 SDK. Disable both for a geometry-free build.
+The default is `single_pass` CPU; select RAJA CPU with `--execution-mode two_pass`,
+or CUDA with `--execution-mode two_pass --backend cuda --device 0`. Single-pass CUDA is an error.
 
 Build `plugins/cuda` separately against CUDA-enabled RAJA and install the plugin
 beside the core library; `VOXEL_BACKEND_PATH` overrides that directory. CPU needs no CUDA.
@@ -753,7 +755,8 @@ are little-endian Float32 vertices/UInt32 indices by default; override with
 `vertex_type`/`index_type` (including `index_type="uint8"` for byte indices).
 
 Options include `VOXELSIZE`, `CHUNKSIZE`, `method` (`surface`/`volume`), and `type`
-(`bit`, `uint8`, `uint32`, `normal_curvature`). Indexed input uses the two-pass executor.
+(`bit`, `uint8`, `uint32`, `normal_curvature`). Indexed input defaults to `two_pass` CPU,
+also accepts `execution_mode="single_pass"`, and requires no geometry SDK.
 
 Python accepts contiguous buffer objects, including NumPy arrays; NumPy is optional.
 

@@ -1,7 +1,8 @@
 {
-  "emsdk": { "version": "5.0.7" },
+  "emsdk": {
+    "version": "5.0.7"
+  },
   "boost": "1.86.0",
-  "occt": "V7_8_1",
   "raja": "80d218eba514a6d51bfd99ab6ebd6fbf83a74ca9",
   "eigen": "3.4.0",
   "nlohmann_json": "3.11.3"

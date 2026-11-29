@@ -23,4 +23,4 @@ dependencies = []
 include = ["voxec*"]
 
 [tool.setuptools.package-data]
-"*" = ["*.*"]
+"*" = ["*.*", "_ifc_plugins/*"]

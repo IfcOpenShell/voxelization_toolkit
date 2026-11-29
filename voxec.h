@@ -1,38 +1,29 @@
 #ifndef VOXEC_H
 #define VOXEC_H
+#include "voxel_features.h"
 
 #include <functional>
 #include <memory>
 #include <Eigen/Dense>
 
 #ifdef WITH_IFC
-#ifdef IFCOPENSHELL_05
-#include <ifcgeom/IfcGeomIterator.h>
-#else
-#ifdef IFCOPENSHELL_08
-#include <ifcgeom/Iterator.h>
-#include <ifcgeom/kernels/opencascade/OpenCascadeConversionResult.h>
-#include <ifcgeom/kernels/opencascade/OpenCascadeKernel.h>
-#else
-#include <ifcgeom_schema_agnostic/IfcGeomIterator.h>
-#endif
-#endif
+#include <ifcgeom/iterator.h>
+#include <ifcgeom/kernels/opencascade/opencascade_conversion_result.h>
+#include <ifcgeom/kernels/opencascade/opencascade_kernel.h>
 
-#include <ifcparse/IfcFile.h>
+#include <ifcparse/file.h>
 #include <filesystem>
 
 // #define OLD_GROUP_BY
 
-using instance_filter_t = std::function<bool(const IfcUtil::IfcBaseEntity*)>;
+using instance_filter_t = std::function<bool(const express::entity&)>;
 
 struct filtered_files_t {
-	std::vector<IfcParse::IfcFile*> files;
+	std::vector<ifcopenshell::file*> files;
 	instance_filter_t filter;
 };
 #else
-namespace IfcParse {
-	class IfcFile {};
-}
+namespace ifcopenshell { class file; }
 
 struct filtered_files_t {};
 #endif
@@ -42,11 +33,14 @@ struct filtered_files_t {};
 #include "hierarchical_traversal.h"
 #include "indexed_geometry.h"
 #include "storage.h"
+#include "writer.h"
+#include "triangle_voxelizer.h"
 #include "offset.h"
 #include "fill_gaps.h"
 #include "traversal.h"
 #include "json_logger.h"
 
+#ifdef WITH_OCCT
 #include <Bnd_Box.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepGProp_Face.hxx>
@@ -59,6 +53,8 @@ struct filtered_files_t {};
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepPrimAPI_MakeHalfSpace.hxx>
+
+#endif // WITH_OCCT
 
 #include <set>
 #include <map>
@@ -290,9 +286,9 @@ public:
 		using namespace std::filesystem;
 
 		const std::string& pattern = scope.get_value<std::string>("input");
-		boost::regex regex = IfcGeom::wildcard_filter::wildcard_string_to_regex(pattern);
+		boost::regex regex = ifcopenshell::geom::wildcard_filter::wildcard_string_to_regex(pattern);
 		
-		std::vector<IfcParse::IfcFile*> files;
+		std::vector<ifcopenshell::file*> files;
 
 		for (auto& entry : boost::make_iterator_range(recursive_directory_iterator("."), {})) {
 			// strip off ./
@@ -305,40 +301,25 @@ public:
 						throw std::runtime_error("Unable to open file " + filename);
 					}
 				}
-#ifdef IFCOPENSHELL_05
-				IfcParse::IfcFile* f = new IfcParse::IfcFile();
-				if (!f->Init()) {
-#else
-				IfcParse::IfcFile* f = new IfcParse::IfcFile(filename);
+				ifcopenshell::file* f = new ifcopenshell::file(filename);
 				if (!f->good()) {
-#endif
 					throw std::runtime_error("Unable to open file " + filename);
 				}
 
 				auto projects = f->instances_by_type("IfcProject");
 				
-				if (projects) {
+				if (!projects.empty()) {
 					// @nb: a copy has to be made, because instances_by_type() returns a reference
-					//      from the live map of the file which is updated upon removeEntity()
-					std::vector<IfcUtil::IfcBaseClass*> projects_copy(projects->begin(), projects->end());
-					if (projects->size() > 1) {
+					//      from the live map of the file which is updated upon remove_entity()
+					std::vector<express::base> projects_copy(projects.begin(), projects.end());
+					if (projects.size() > 1) {
 						for (auto it = projects_copy.begin() + 1; it != projects_copy.end(); ++it) {
-#ifdef IFCOPENSHELL_08
-							auto inverses = f->getInverse((*it)->id(), nullptr, -1);
-#else
-							auto inverses = f->getInverse((*it)->data().id(), nullptr, -1);
-#endif
-							f->removeEntity(*it);
+							auto inverses = f->get_inverse(it->id(), nullptr, -1);
+							f->remove_entity(*it);
 
-							for (auto& inv : *inverses) {
-								if (inv->declaration().name() == "IFCRELAGGREGATES") {
-#ifdef IFCOPENSHELL_08
-									inv->set_attribute_value(4, projects_copy[0]);
-#else
-									auto attr = new IfcWrite::IfcWriteArgument;
-									attr->set(projects_copy[0]);
-									inv->data().setArgument(4, attr);
-#endif
+							for (auto& inv : inverses) {
+								if (inv.declaration().name() == "IFCRELAGGREGATES") {
+									inv.set_attribute_value(4, projects_copy[0]);
 								}
 							}
 						}
@@ -361,13 +342,8 @@ public:
 };
 
 #ifdef WITH_IFC
-#if defined(IFCOPENSHELL_07) || defined(IFCOPENSHELL_08)
-typedef IfcGeom::Iterator iterator_t;
-typedef aggregate_of_instance instance_list_t;
-#else
-typedef IfcGeom::Iterator<double> iterator_t;
-typedef IfcEntityList instance_list_t;
-#endif
+typedef ifcopenshell::geom::iterator iterator_t;
+typedef std::vector<express::base> instance_list_t;
 #endif
 
 template <typename Storage = chunked_voxel_storage>
@@ -380,7 +356,7 @@ public:
 		
 	symbol_value invoke(const scope_map& scope) const {
 
-		IfcGeom::entity_filter ef;
+		ifcopenshell::geom::entity_filter ef;
 
 		boost::optional<size_t> threads;
 		if (scope.has("THREADS")) {
@@ -393,15 +369,6 @@ public:
 		bool only_transparent = scope.get_value_or<int>("only_transparent", 0) == 1;
 		bool only_opaque = scope.get_value_or<int>("only_opaque", 0) == 1;
 
-#ifdef IFCOPENSHELL_05
-		auto ifc_roof = IfcSchema::Type::IfcRoof;
-		auto ifc_slab = IfcSchema::Type::IfcSlab;
-		auto ifc_space = IfcSchema::Type::IfcSpace;
-		auto ifc_opening = IfcSchema::Type::IfcOpeningElement;
-		auto ifc_furnishing = IfcSchema::Type::IfcFurnishingElement;
-		// @todo what's this?
-		auto& ef_elements = ef_elements;
-#else
 		// From IfcOpenShell v0.6.0 onwards, there is support for multiple
 		// schemas at runtime so type identification is based on strings.
 		std::string ifc_roof = "IfcRoof";
@@ -410,25 +377,12 @@ public:
 		std::string ifc_opening = "IfcOpeningElement";
 		std::string ifc_furnishing = "IfcFurnishingElement";
 		auto& ef_elements = ef.entity_names;
-#endif
 
 		const filtered_files_t& ifc_files = scope.get_value<filtered_files_t>("input");
 
-#ifdef IFCOPENSHELL_08
-		ifcopenshell::geometry::Settings settings_surface;
-		settings_surface.template get<ifcopenshell::geometry::settings::UseElementHierarchy>().value = true;
-		settings_surface.template get<ifcopenshell::geometry::settings::IteratorOutput>().value = ifcopenshell::geometry::settings::NATIVE;
-#else
-		IfcGeom::IteratorSettings settings_surface;
-		settings_surface.set(IfcGeom::IteratorSettings::DISABLE_TRIANGULATION, true);
-		// settings_surface.set(IfcGeom::IteratorSettings::USE_WORLD_COORDS, true);
-		// Only to determine whether building element parts decompositions of slabs should be processed as roofs
-#ifdef IFCOPENSHELL_07
-		settings_surface.set(IfcGeom::IteratorSettings::ELEMENT_HIERARCHY, true);
-#else
-		settings_surface.set(IfcGeom::IteratorSettings::SEARCH_FLOOR, true);
-#endif
-#endif
+		ifcopenshell::geom::settings settings_surface;
+		settings_surface.template get<ifcopenshell::geom::settings::UseElementHierarchy>().value = true;
+		settings_surface.template get<ifcopenshell::geom::settings::IteratorOutput>().value = ifcopenshell::geom::settings::NATIVE;
 		
 		boost::optional<bool> include, roof_slabs;
 		std::vector<std::string> entities;
@@ -456,19 +410,11 @@ public:
 				return v;
 			});
 
-#ifdef IFCOPENSHELL_05
-			std::transform(entities_without_quotes.begin(), entities_without_quotes.end(), std::inserter(ef_elements, ef_elements.begin()), [](const std::string& v) {
-				return IfcSchema::Type::FromString(boost::to_upper_copy(v));
-			});
-
-			ef.traverse = ef_elements != {IfcSchema::Type::IfcSpace};
-#else
 			ef_elements.insert(entities_without_quotes.begin(), entities_without_quotes.end());
 
 			// Normally we want decompositions to be included, so that a wall with IfcBuildingElement parts is processed including it's parts. For spaces we do not want that.
 			static const std::set<std::string> ONLY_SPACES{ { "IfcSpace" } };
 			ef.traverse = ef_elements != ONLY_SPACES;
-#endif
 
 			if (*include) {
 				if (ef_elements.find(ifc_roof) != ef_elements.end()) {
@@ -492,7 +438,7 @@ public:
 
 		geometry_collection_t* geometries = new geometry_collection_t;
 
-		auto filters_surface = std::vector<IfcGeom::filter_t>({ ef });
+		auto filters_surface = std::vector<ifcopenshell::geom::filter_function>({ ef });
 
 		bool at_least_one_succesful = false;
 
@@ -500,19 +446,7 @@ public:
 
 			std::unique_ptr<iterator_t> iterator;
 
-#ifdef IFCOPENSHELL_05
-			iterator.reset(iterator_t(settings_surface, ifc_file, filters_surface));
-#else
-#ifdef IFCOPENSHELL_08
-			iterator.reset(new iterator_t(std::make_unique<IfcGeom::OpenCascadeKernel>(settings_surface), settings_surface, ifc_file, filters_surface, threads.get_value_or(1)));
-#else
-			if (threads) {
-				iterator.reset(new iterator_t(settings_surface, ifc_file, filters_surface, *threads));
-			} else {
-				iterator.reset(new iterator_t(settings_surface, ifc_file, filters_surface));
-			}
-#endif
-#endif
+			iterator.reset(new iterator_t(std::make_unique<ifcopenshell::geom::open_cascade_kernel>(settings_surface), settings_surface, ifc_file, filters_surface, threads.get_value_or(1)));
 			
 			
 			// For debugging geometry creation from IfcOpenShell
@@ -527,24 +461,17 @@ public:
 			int old_progress = -1;
 
 			for (;;) {
-				elem_t* elem = (elem_t*)iterator->get();
+				auto element = iterator->get();
+                auto elem = dynamic_cast<elem_t*>(element.get());
+                if (!elem) throw std::runtime_error("IfcOpenShell returned non-native geometry");
 				bool process = true;
 
 				if (boost::to_lower_copy(elem->name()).find("nulpunt") != std::string::npos) {
 					process = false;
 				}
 
-#ifdef IFCOPENSHELL_05
-				if (roof_slabs && elem->product()->template as<IfcSchema::IfcSlab>()) {
-					IfcSchema::IfcSlabTypeEnum::IfcSlabTypeEnum pdt = IfcSchema::IfcSlabTypeEnum::NOTDEFINED;
-					if (elem->product()->template as<IfcSchema::IfcSlab>()->hasPredefinedType()) {
-						pdt = elem->product()->template as<IfcSchema::IfcSlab>()->PredefinedType();
-					}
-					process = process && (pdt == IfcSchema::IfcSlabTypeEnum::IfcSlabType_ROOF) == *roof_slabs;
-				}
-#else
 				auto elem_product = elem->product();
-				if (elem->product()->declaration().is("IfcBuildingElementPart")) {
+				if (elem->product().declaration().is("IfcBuildingElementPart")) {
 					auto parents = elem->parents();
 					if (parents.size()) {
 						// Assume the first parent of a building element part is
@@ -553,43 +480,26 @@ public:
 						elem_product = parents.back()->product();
 					}
 				}
-				if (roof_slabs && elem_product->declaration().is("IfcSlab")) {
-					auto attr_value = elem_product->get("PredefinedType");
-#ifdef IFCOPENSHELL_08
-					std::string pdt = attr_value.type() == IfcUtil::Argument_STRING ? (std::string)attr_value : std::string("");
-#else
-					std::string pdt = attr_value->isNull() ? std::string("") : (std::string)(*attr_value);
-#endif
+				if (roof_slabs && elem_product.declaration().is("IfcSlab")) {
+					auto attr_value = elem_product.get("PredefinedType");
+					std::string pdt = attr_value.type() == ifcopenshell::Argument_STRING ? (std::string)attr_value : std::string("");
 					process = process && (pdt == "ROOF") == *roof_slabs;
 				}
-#endif
 
 				if (ifc_files.filter) {
 					try {
 						process = process && ifc_files.filter(elem_product);
 					} catch (...) {
-#ifdef IFCOPENSHELL_05
-						throw std::runtime_error("Error evaluating filter on " + elem_product->toString());
-#else
-#ifdef IFCOPENSHELL_08
 						std::ostringstream oss;
-						elem_product->toString(oss);
+						elem_product.to_string(oss);
 						throw std::runtime_error("Error evaluating filter on " + oss.str());
-#else
-						throw std::runtime_error("Error evaluating filter on " + elem_product->data().toString());
-#endif
-#endif
 					}
 				}
 
 				if (process) {
-#ifdef IFCOPENSHELL_08
 					auto comp = elem->geometry().as_compound();
-					TopoDS_Compound compound = TopoDS::Compound(((ifcopenshell::geometry::OpenCascadeShape*)comp)->shape());
+					TopoDS_Compound compound = TopoDS::Compound(((ifcopenshell::geom::open_cascade_shape*)comp)->shape());
 					delete comp;
-#else
-					TopoDS_Compound compound = elem->geometry().as_compound();
-#endif				
 					bool filtered_non_empty = true;
 					if (only_transparent || only_opaque) {
 						filtered_non_empty = false;
@@ -599,7 +509,7 @@ public:
 
 						auto it = elem->geometry().begin();
 						for (TopoDS_Iterator jt(compound); jt.More(); ++it, jt.Next()) {
-							bool is_transparent = it->hasStyle() && it->Style().has_transparency() && it->Style().transparency > 1.e-9;
+							bool is_transparent = it->hasStyle() && it->style().has_transparency() && it->style().transparency > 1.e-9;
 							if (only_transparent == is_transparent) {
 								B.Add(filtered, jt.Value());
 								filtered_non_empty = true;
@@ -610,7 +520,6 @@ public:
 					}
 
 					if (filtered_non_empty) {
-#ifdef IFCOPENSHELL_08
 						const auto& m = elem->transformation().data()->ccomponents();
 						gp_Trsf tr;
 						tr.SetValues(
@@ -619,9 +528,6 @@ public:
 							m(2, 0), m(2, 1), m(2, 2), m(2, 3)
 						);
 						compound.Move(tr);
-#else
-						compound.Move(elem->transformation().data());
-#endif
 						BRepMesh_IncrementalMesh(compound, 0.001);
 						geometries->push_back(std::make_pair(std::pair<void*, int>(ifc_file, elem->id()), compound));
 					}
@@ -656,6 +562,7 @@ public:
 };
 #endif
 
+#ifdef WITH_OCCT
 namespace {
 	chunked_voxel_storage* voxelize_2(chunked_voxel_storage* voxels, geometry_collection_t* surfaces) {
 		progress_writer progress;
@@ -697,7 +604,7 @@ namespace {
 			method = std::make_unique<SURFACE>();
 		}
 
-        if (options.algorithm == voxelizer_algorithm::two_pass) {
+        if (options.execution_mode == voxelizer_execution_mode::two_pass) {
             // The executor schedules device parallelism. Keep host shape processing serial
             // so the surface collection shares one coarse allocation phase.
             auto storage = std::make_unique<chunked_voxel_storage>(x1, y1, z1, vsize, nx, ny, nz, chunksize, V{});
@@ -754,7 +661,7 @@ template <typename Storage = chunked_voxel_storage>
 class op_voxelize : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
-		static std::vector<argument_spec> nm_ = { { true, "input", "surfaceset" }, {false, "VOXELSIZE", "real"}, {false, "type", "string"}, {false, "method", "string"}, {false, "algorithm", "string"}, {false, "backend", "string"}, {false, "device", "integer"} };
+		static std::vector<argument_spec> nm_ = { { true, "input", "surfaceset" }, {false, "VOXELSIZE", "real"}, {false, "type", "string"}, {false, "method", "string"}, {false, "execution_mode", "string"}, {false, "backend", "string"}, {false, "device", "integer"} };
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
@@ -766,10 +673,10 @@ public:
 		std::string ty = scope.get_value_or<std::string>("type", "bit");
 		std::string method = scope.get_value_or<std::string>("method", "surface");
         const auto options = select_voxelizer(
-            scope.get_value_or<std::string>("algorithm", scope.get_value_or<std::string>("VOXELIZER", "existing")),
+            scope.get_value_or<std::string>("execution_mode", scope.get_value_or<std::string>("EXECUTION_MODE", "single_pass")),
             scope.get_value_or<std::string>("backend", scope.get_value_or<std::string>("VOXEL_BACKEND", "cpu")),
             scope.get_value_or<int>("device", scope.get_value_or<int>("VOXEL_DEVICE", 0)));
-        if (options.algorithm == voxelizer_algorithm::two_pass) require_triangle_voxelizer(options.backend);
+        if (options.execution_mode == voxelizer_execution_mode::two_pass) require_triangle_voxelizer(options.backend);
 
 		if (method != "surface" && method != "volume") {
 			throw std::runtime_error("Unsupported method " + method);
@@ -794,6 +701,8 @@ public:
 	}
 };
 
+#endif // WITH_OCCT
+
 template <typename Storage = chunked_voxel_storage>
 class op_voxelize_indexed : public voxel_operation {
 public:
@@ -803,7 +712,8 @@ public:
             {false,"VOXELSIZE","real"}, {false,"CHUNKSIZE","integer"},
             {false,"type","string"}, {false,"method","string"},
             {false,"vertex_type","string"}, {false,"index_type","string"},
-            {false,"backend","string"}, {false,"device","integer"}, {false,"epsilon","real"}};
+            {false,"backend","string"}, {false,"device","integer"}, {false,"epsilon","real"},
+            {false,"execution_mode","string"}};
         return names;
     }
     symbol_value invoke(const scope_map& scope) const {
@@ -818,7 +728,7 @@ public:
         options.vertex_type=scope.get_value_or<std::string>("vertex_type","");
         options.index_type=scope.get_value_or<std::string>("index_type","");
         options.epsilon=scope.get_value_or<double>("epsilon",0.);
-        options.execution=select_voxelizer("two_pass",
+        options.execution=select_voxelizer(scope.get_value_or<std::string>("execution_mode","two_pass"),
             scope.get_value_or<std::string>("backend",scope.get_value_or<std::string>("VOXEL_BACKEND","cpu")),
             scope.get_value_or<int>("device",scope.get_value_or<int>("VOXEL_DEVICE",0)));
         return voxelize_indexed_geometry(scope.get_value<binary_buffer>("vertices"),
@@ -1194,6 +1104,7 @@ public:
 	}
 };
 
+#ifdef WITH_OCCT
 namespace {
 	template <typename Fn, typename Fn2>
 	void revoxelize_and_check_overlap(chunked_voxel_storage* voxels, const geometry_collection_t& surfaces, bool indiv_face, int factor, Fn fn, Fn2 fn2) {
@@ -1244,8 +1155,7 @@ namespace {
 
 				if (vs->count() > 0 && x->count() * factor >= vs->count()) {
 					// @todo I thought that a valid non-null face would result in at least once voxel.
-					//       there might be differences here with the scanline algorithm and box intersect
-					//       algorithm.
+					//       there might be differences here with scanline filling and box intersection.
 					if (indiv_face) {
 						auto face = TopoDS_Iterator(item).Value();
 						B.Add(face_subset, face);
@@ -1269,6 +1179,8 @@ namespace {
 	}
 
 }
+
+#endif // WITH_OCCT
 
 namespace {
 	class json_visitor {
@@ -1305,7 +1217,11 @@ namespace {
 		}
 
 		std::string operator()(geometry_collection_t* const v) const {
-			return "{\"num_geometries\":" + boost::lexical_cast<std::string>(v->size()) + "}";
+			#ifdef WITH_OCCT
+            return "{\"num_geometries\":" + boost::lexical_cast<std::string>(v->size()) + "}";
+#else
+            return "null";
+#endif
 		}
 
 		std::string operator()(chunked_voxel_storage* const v) const {
@@ -1397,11 +1313,7 @@ public:
 				}
 			}
 			if (include) {
-#ifdef IFCOPENSHELL_08
-				std::string guid = (std::string)((IfcUtil::IfcBaseEntity*)((IfcParse::IfcFile*)iden.first)->instance_by_id(iden.second))->get("GlobalId");
-#else
-				std::string guid = *((IfcUtil::IfcBaseEntity*)((IfcParse::IfcFile*)iden.first)->instance_by_id(iden.second))->get("GlobalId");
-#endif
+				std::string guid = (std::string)((ifcopenshell::file*)iden.first)->instance_by_id(iden.second).template as<express::entity>().get("GlobalId");
 				if (n++) {
 					json << ",\n";
 				}
@@ -1430,12 +1342,10 @@ public:
 			throw std::runtime_error("Only single file inputs supported for this operation");
 		}
 		auto f0 = ifc_files.files[0];
-#ifndef IFCOPENSHELL_05
-#endif
-		IfcParse::IfcFile new_file(f0->schema());
+		ifcopenshell::file new_file(f0->schema());
 		auto ps = f0->instances_by_type("IfcProject");
-		for (auto& p : *ps) {
-			new_file.addEntity(p);
+		for (auto& p : ps) {
+			new_file.add_entity(p);
 		}
 		
 		Storage* voxels = scope.get_value<Storage*>("input_voxels");
@@ -1452,32 +1362,32 @@ public:
 			// @todo arbitrary value alert
 			if (num_faces >= 1) {
 				auto inst = f0->instance_by_id(iden.second);
-				new_file.addEntity(inst);
+				new_file.add_entity(inst);
 				auto refs = f0->traverse(inst);
-				for (auto& r : *refs) {
-					if (r->declaration().is("IfcRepresentationItem")) {
-						auto styles = ((IfcUtil::IfcBaseEntity*)r)->get_inverse("StyledByItem");
-						for (auto& s : *styles) {
-							new_file.addEntity(s);
+				for (auto& r : refs) {
+					if (r.declaration().is("IfcRepresentationItem")) {
+						auto styles = r.template as<express::entity>().get_inverse("StyledByItem");
+						for (auto& s : styles) {
+							new_file.add_entity(s);
 						}
 					}
 				}
-				auto asses = ((IfcUtil::IfcBaseEntity*) inst)->get_inverse("HasAssociations");
-				for (auto& rel : *asses) {
+				auto asses = inst.template as<express::entity>().get_inverse("HasAssociations");
+				for (auto& rel : asses) {
 					auto relrefs = f0->traverse(rel);
-					for (auto& r : *relrefs) {
-						if (r->declaration().is("IfcMaterial")) {
-							new_file.addEntity(rel);
-							auto styles = ((IfcUtil::IfcBaseEntity*)r)->get_inverse("HasRepresentation");
-							for (auto& s : *styles) {
-								new_file.addEntity(s);
+					for (auto& r : relrefs) {
+						if (r.declaration().is("IfcMaterial")) {
+							new_file.add_entity(rel);
+							auto styles = r.template as<express::entity>().get_inverse("HasRepresentation");
+							for (auto& s : styles) {
+								new_file.add_entity(s);
 							}
 						}
 					}
 				}
-				auto ops = ((IfcUtil::IfcBaseEntity*) inst)->get_inverse("HasOpenings");
-				for (auto& rel : *ops) {
-					new_file.addEntity(rel);
+				auto ops = inst.template as<express::entity>().get_inverse("HasOpenings");
+				for (auto& rel : ops) {
+					new_file.add_entity(rel);
 				}
 			}
 		}, [&output_path](const TopoDS_Compound& face_subset_all_elem) {
@@ -1495,6 +1405,7 @@ public:
 
 #endif
 
+#ifdef WITH_OCCT
 template <typename Storage = chunked_voxel_storage>
 class op_dump_surfaces : public voxel_operation {
 public:
@@ -1521,6 +1432,7 @@ public:
 		return v;
 	}
 };
+#endif // WITH_OCCT
 
 template <typename Storage = chunked_voxel_storage>
 class op_fill_gaps : public voxel_operation {
@@ -1568,6 +1480,7 @@ public:
 	}
 };
 
+#ifdef WITH_OCCT
 template <int plane_or_halfspace=0, typename Storage = chunked_voxel_storage>
 class op_plane : public voxel_operation {
 public:
@@ -1665,6 +1578,8 @@ public:
 		return single;
 	}
 };
+
+#endif // WITH_OCCT
 
 template <typename Storage = chunked_voxel_storage>
 class op_offset_xy : public voxel_operation {
@@ -2063,6 +1978,7 @@ public:
 	}
 };
 
+#ifdef WITH_OCCT
 template <typename Storage = chunked_voxel_storage>
 class op_hierarchical_traversal : public voxel_operation {
 public:
@@ -2070,7 +1986,7 @@ public:
         static const std::vector<argument_spec> names{
             {true,"input","voxels"}, {true,"surfaces","surfaceset"}, {true,"seed","voxels"},
             {false,"factor","integer"}, {false,"levels","integer"},
-            {false,"algorithm","string"}, {false,"backend","string"}, {false,"device","integer"}};
+            {false,"execution_mode","string"}, {false,"backend","string"}, {false,"device","integer"}};
         return names;
     }
     symbol_value invoke(const scope_map& scope) const {
@@ -2081,7 +1997,7 @@ public:
         options.factor = size_t(factor);
         options.levels = size_t(levels);
         options.voxelizer = select_voxelizer(
-            scope.get_value_or<std::string>("algorithm",scope.get_value_or<std::string>("VOXELIZER","existing")),
+            scope.get_value_or<std::string>("execution_mode",scope.get_value_or<std::string>("EXECUTION_MODE","single_pass")),
             scope.get_value_or<std::string>("backend",scope.get_value_or<std::string>("VOXEL_BACKEND","cpu")),
             scope.get_value_or<int>("device",scope.get_value_or<int>("VOXEL_DEVICE",0)));
         std::vector<voxel_triangle> triangles;
@@ -2092,6 +2008,7 @@ public:
                                       *scope.get_value<Storage*>("seed"),options).release();
     }
 };
+#endif // WITH_OCCT
 
 template <typename Storage = chunked_voxel_storage>
 class op_constant_like : public voxel_operation {
@@ -2242,39 +2159,23 @@ namespace {
 			: attr_pattern_(pattern)
 		{}
 
-		bool operator()(const IfcUtil::IfcBaseEntity* inst) const {
-#ifdef IFCOPENSHELL_05
-			throw std::runtime_error("Not implemented");
-#else
+		bool operator()(const express::entity& inst) const {
 			for (auto& p : attr_pattern_) {
-				auto idx = inst->declaration().as_entity()->attribute_index(p.first);
+				auto idx = inst.declaration().as_entity()->attribute_index(p.first);
 				if (idx == -1) {
-					throw std::runtime_error(inst->declaration().name() + " has no attribute " + p.first);
+					throw std::runtime_error(inst.declaration().name() + " has no attribute " + p.first);
 				}
-#ifdef IFCOPENSHELL_08
-				auto attr = inst->as<IfcUtil::IfcBaseEntity>()->get_attribute_value(idx);
+				auto attr = inst.get_attribute_value(idx);
 				if (attr.isNull()) {
-#else
-				auto attr = inst->data().getArgument(idx);
-				if (!attr || attr->isNull()) {
-#endif
 					return false;
 				}
-				if (attr.type() == IfcUtil::Argument_DOUBLE) {
+				if (attr.type() == ifcopenshell::Argument_DOUBLE) {
 					auto op = p.second.at(0);
 					auto v = p.second.substr(1);
-					auto attr_type = inst->declaration().as_entity()->attribute_by_index(idx);
-#ifdef IFCOPENSHELL_08
+					auto attr_type = inst.declaration().as_entity()->attribute_by_index(idx);
 					double d0 = attr;
-#else
-					double d0 = *attr;
-#endif
 					if (attr_type->type_of_attribute()->is("IfcLengthMeasure")) {
-#ifdef IFCOPENSHELL_08
-						d0 *= inst->file_->getUnit("LENGTHUNIT").second;
-#else
-						d0 *= inst->data().file->getUnit("LENGTHUNIT").second;
-#endif
+						d0 *= inst.file()->get_unit("LENGTHUNIT").second;
 					}
 					auto d1 = boost::lexical_cast<double>(v);
 					if (op == '<') {
@@ -2298,7 +2199,6 @@ namespace {
 			}
 
 			return true;
-#endif			
 		}
 	};
 
@@ -2313,31 +2213,19 @@ namespace {
 			: attr_pattern_(pattern)
 		{}
 
-		bool operator()(const IfcUtil::IfcBaseEntity* inst) const {
-#ifdef IFCOPENSHELL_05
-			throw std::runtime_error("Not implemented");
-#else
+		bool operator()(const express::entity& inst) const {
 			for (auto& p : attr_pattern_) {
-				auto rels = inst->get_inverse("IsDefinedBy");
+				auto rels = inst.get_inverse("IsDefinedBy");
 				bool has_match = false;
-				if (rels) {
-					for (auto& rel : *rels) {
-						if (rel->declaration().is("IfcRelDefinesByProperties")) {
-#ifdef IFCOPENSHELL_08
-							IfcUtil::IfcBaseClass* pset = ((IfcUtil::IfcBaseEntity*)rel)->get("RelatingPropertyDefinition");
-							if (pset->declaration().is("IfcPropertySet")) {
-								instance_list_t::ptr props = ((IfcUtil::IfcBaseEntity*)pset)->get("HasProperties");
-								for (auto& prop : *props) {
-									if (prop->declaration().is("IfcPropertySingleValue")) {
-										auto name = (std::string) ((IfcUtil::IfcBaseEntity*)prop)->get("Name");
-#else
-							IfcUtil::IfcBaseClass* pset = *((IfcUtil::IfcBaseEntity*)rel)->get("RelatingPropertyDefinition");
-							if (pset->declaration().is("IfcPropertySet")) {
-								instance_list_t::ptr props = *((IfcUtil::IfcBaseEntity*)pset)->get("HasProperties");
-								for (auto& prop : *props) {
-									if (prop->declaration().is("IfcPropertySingleValue")) {
-										auto name = (std::string) *((IfcUtil::IfcBaseEntity*)prop)->get("Name");
-#endif
+				if (!rels.empty()) {
+					for (auto& rel : rels) {
+						if (rel.declaration().is("IfcRelDefinesByProperties")) {
+							express::base pset = rel.template as<express::entity>().get("RelatingPropertyDefinition");
+							if (pset.declaration().is("IfcPropertySet")) {
+								instance_list_t props = pset.template as<express::entity>().get("HasProperties");
+								for (auto& prop : props) {
+									if (prop.declaration().is("IfcPropertySingleValue")) {
+										auto name = (std::string) prop.template as<express::entity>().get("Name");
 										/*
 										// In the voxelfile grammer we can also have keywords starting with an alpha character
 										// so for the string comparison we need to trim off any others.
@@ -2352,17 +2240,10 @@ namespace {
 
 										if (name == p.first) {
 											has_match = true;
-#ifdef IFCOPENSHELL_08
-											IfcUtil::IfcBaseClass* val = ((IfcUtil::IfcBaseEntity*)prop)->get("NominalValue");
-											auto val_attr = val->get_attribute_value(0);
-											if (val_attr.type() == IfcUtil::Argument_BOOL) {
+											express::base val = prop.template as<express::entity>().get("NominalValue");
+											auto val_attr = val.get_attribute_value(0);
+											if (val_attr.type() == ifcopenshell::Argument_BOOL) {
 												auto v_ifc = (bool)val_attr;
-#else
-											IfcUtil::IfcBaseClass* val = *((IfcUtil::IfcBaseEntity*)prop)->get("NominalValue");
-											auto val_attr = val->data().getArgument(0);
-											if (val_attr->type() == IfcUtil::Argument_BOOL) {
-												auto v_ifc = (bool)*val_attr;
-#endif
 												int v_filter = 0;
 												try {
 													v_filter = boost::get<int>(p.second);
@@ -2373,13 +2254,8 @@ namespace {
 												if (!match) {
 													return false;
 												}
-#ifdef IFCOPENSHELL_08
-											} else if (val_attr.type() == IfcUtil::Argument_STRING) {
+											} else if (val_attr.type() == ifcopenshell::Argument_STRING) {
 												auto v_ifc = (std::string)val_attr;
-#else
-											} else if (val_attr->type() == IfcUtil::Argument_STRING) {
-												auto v_ifc = (std::string)*val_attr;
-#endif
 												std::string v_filter;
 												try {
 													v_filter = boost::get<std::string>(p.second);
@@ -2407,7 +2283,6 @@ namespace {
 			}
 			
 			return true;
-#endif
 		}
 	};
 }
@@ -2514,6 +2389,7 @@ public:
 	}
 };
 
+#ifdef WITH_OCCT
 template <int sweep_or_move, typename Storage = chunked_voxel_storage>
 class op_local_sweep : public voxel_operation {
 public:
@@ -2553,6 +2429,8 @@ public:
 		return copy;
 	}
 };
+
+#endif // WITH_OCCT
 
 namespace {
 	void export_csv_or_obj(int mode, chunked_voxel_storage* voxels, const std::string& filename) {
@@ -3598,6 +3476,6 @@ public:
 	}
 };
 
-scope_map run(const std::vector<statement_or_function_def>& statements, double size, size_t threads = 0, size_t chunk_size = 128, bool with_mesh = false, bool with_progress_on_cout = false, bool no_vox = false, bool with_point_cloud = false, const std::string& voxelizer = "existing", const std::string& backend = "cpu", int device = 0);
+scope_map run(const std::vector<statement_or_function_def>& statements, double size, size_t threads = 0, size_t chunk_size = 128, bool with_mesh = false, bool with_progress_on_cout = false, bool no_vox = false, bool with_point_cloud = false, const std::string& voxelizer = "single_pass", const std::string& backend = "cpu", int device = 0);
 
 #endif

@@ -14,6 +14,8 @@ struct voxelization_statistics {
 };
 
 bool triangle_voxelizer_available(voxelizer_backend backend = voxelizer_backend::cpu);
+void rasterize_single_pass(const std::vector<voxel_triangle>&, chunked_voxel_storage&,
+                          double epsilon = 0., const chunked_voxel_storage* domain = nullptr);
 void require_triangle_voxelizer(voxelizer_backend backend);
 
 // Owns a device and reusable kernels; an instance is not thread-safe.

@@ -4,6 +4,7 @@
 #include <memory>
 #include <type_traits>
 
+#ifdef WITH_OCCT
 TEST(StaticStorage, HierarchicalTraversalCommand) {
     const auto shape = BRepPrimAPI_MakeBox(gp_Pnt(2.6,2.6,2.6),2.8,2.8,2.8).Shape();
     BRepMesh_IncrementalMesh mesh(shape,0.1);
@@ -45,7 +46,7 @@ TEST(StaticStorage, VoxelizeCommandSelectsTwoPassAtRuntime) {
     scope["VOXELSIZE"] = 1.;
     scope["CHUNKSIZE"] = 4;
     scope["THREADS"] = 2; // The two-pass path manages its own parallelism.
-    scope["VOXELIZER"] = function_arg_value_type(std::string("two_pass"));
+    scope["EXECUTION_MODE"] = function_arg_value_type(std::string("two_pass"));
     scope["VOXEL_BACKEND"] = function_arg_value_type(backend);
     auto invoke = [&]() {
         return std::unique_ptr<chunked_voxel_storage>(
@@ -61,19 +62,20 @@ TEST(StaticStorage, VoxelizeCommandSelectsTwoPassAtRuntime) {
         volume->Get(p,&value);
         ASSERT_EQ(value,42);
     }
-    scope["algorithm"] = function_arg_value_type(std::string("invalid"));
+    scope["execution_mode"] = function_arg_value_type(std::string("invalid"));
     EXPECT_THROW(invoke(),std::runtime_error);
-    scope["algorithm"] = function_arg_value_type(std::string("existing"));
+    scope["execution_mode"] = function_arg_value_type(std::string("single_pass"));
     scope["backend"] = function_arg_value_type(std::string("cpu"));
     scope["device"] = 0;
     EXPECT_GT(invoke()->count(),0); // Per-command selection overrides the defaults.
 }
 
-static_assert(!std::is_polymorphic_v<chunked_voxel_storage>);
 static_assert(!std::is_polymorphic_v<voxelizer<chunked_voxel_storage>>);
+static_assert(!std::is_polymorphic_v<processor>);
+#endif
+static_assert(!std::is_polymorphic_v<chunked_voxel_storage>);
 static_assert(!std::is_polymorphic_v<op_count<chunked_voxel_storage>>);
 static_assert(!std::is_polymorphic_v<op_union<chunked_voxel_storage>>);
-static_assert(!std::is_polymorphic_v<processor>);
 static_assert(!std::is_polymorphic_v<post_process>);
 
 TEST(StaticStorage, SetCommandAllocatesAroundTheSeed) {

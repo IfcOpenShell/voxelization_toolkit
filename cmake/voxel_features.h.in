@@ -1,0 +1,11 @@
+#ifndef VOXEL_FEATURES_H
+#define VOXEL_FEATURES_H
+#cmakedefine01 VOXEL_WITH_OCCT
+#cmakedefine01 VOXEL_WITH_IFC
+#if VOXEL_WITH_OCCT && !defined(WITH_OCCT)
+#define WITH_OCCT 1
+#endif
+#if VOXEL_WITH_IFC && !defined(WITH_IFC)
+#define WITH_IFC 1
+#endif
+#endif
