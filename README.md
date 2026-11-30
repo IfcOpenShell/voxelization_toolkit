@@ -440,6 +440,7 @@ are unclassified; complement only the allocated domain. Refinement cannot recove
 by the coarse grid.
 
 For indexed buffers use `hierarchical_traversal_indexed(coarse, vertices, indices, seed, ...)`.
+Optional [triangle ranges](#voxelize_indexed) conservatively filter geometry during refinement.
 
 ### intersect()
 
@@ -769,6 +770,9 @@ Options include `VOXELSIZE`, `CHUNKSIZE`, `method` (`surface`/`volume`), and `ty
 also accepts `execution_mode="single_pass"`, and requires no geometry SDK.
 Optional `grid` fixes origin, bounds and chunk layout (sizes must match); geometry
 outside it is clipped. Otherwise nonnegative `padding` expands bounds in voxels.
+
+For `hierarchical_traversal_indexed`, optional `ranges` contains little-endian UInt32 `(first_triangle, triangle_count)` pairs
+covering all triangles in order, without gaps, overlap or empty groups.
 
 Python accepts contiguous buffer objects, including NumPy arrays; NumPy is optional.
 

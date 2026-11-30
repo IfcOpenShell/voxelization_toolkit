@@ -92,6 +92,16 @@ The input is a surface barrier, and seeds must lie in empty known exterior cells
 `levels: 1`, `execution_mode: 'two_pass'`, CPU, and zero epsilon. The generic form
 is `toolkit.run('hierarchical_traversal_indexed', [coarse, vertices, indices, seed], options)`.
 
+Pass `ranges: new Uint32Array([firstTriangle, triangleCount, ...])` in the options
+to enable cached mesh-range AABB filtering before fine voxelization. Ranges must
+form an ordered complete partition of the triangle buffer. The per-element
+exporter uses whole product-mesh ranges; these can contain multiple disconnected
+components. Per-component ranges are also valid when explicitly contiguous.
+Bounds are calculated from triangles. A packed boolean mask skips disabled
+mesh/component ranges and keeps them disabled at subsequent levels; input
+triangles and range arrays retain their original layout. Omitting ranges
+preserves the unfiltered path.
+
 The returned grid is only the finest refined-domain exterior mask. One means
 reachable exterior; zero within its domain means unreached, including barriers.
 `fine.hasChunk(cx, cy, cz)` reports allocation at **global chunk coordinates**;

@@ -58,6 +58,24 @@ class BufferVoxelization(unittest.TestCase):
             voxec.run('voxelize_indexed',array.array('f',VERTICES),array.array('I',INDICES),
                       grid=template,VOXELSIZE=.125,CHUNKSIZE=4)
 
+    def test_cached_triangle_range_buffers_and_validation(self):
+        vertices,indices=array.array('f',VERTICES),array.array('I',INDICES)
+        coarse=self.mesh(vertices,indices)
+        seed=voxec.run('constant_like',coarse,0)
+        alias=voxec.run('set',0.,0.,0.,input=seed);alias.thisown=False
+        for mode in ('single_pass','two_pass'):
+            baseline=voxec.run('hierarchical_traversal_indexed',coarse,vertices,indices,seed,
+                               levels=2,execution_mode=mode)
+            ranges=array.array('I',[0,6,6,6])
+            filtered=voxec.run('hierarchical_traversal_indexed',coarse,vertices,indices,seed,
+                               levels=2,execution_mode=mode,ranges=ranges)
+            ranges[0]=999
+            self.assertEqual(filtered.chunk_summary(),baseline.chunk_summary())
+        for ranges in (array.array('I',[0]),array.array('I',[0,0]),array.array('I',[0,6]),
+                       array.array('I',[1,11]),array.array('f',[0,12])):
+            with self.assertRaisesRegex(RuntimeError,'range'):
+                voxec.run('hierarchical_traversal_indexed',coarse,vertices,indices,seed,ranges=ranges)
+
     def test_numpy_protocol_and_input_lifetime(self):
         import numpy as np  # Test-only dependency; the extension uses no NumPy API.
         vertices=np.array(VERTICES,dtype=np.float32).reshape(-1,3)

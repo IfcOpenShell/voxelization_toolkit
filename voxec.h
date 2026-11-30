@@ -1989,7 +1989,8 @@ public:
             {true,"input","voxels"}, {true,"vertices","buffer"}, {true,"indices","buffer"},
             {true,"seed","voxels"}, {false,"factor","integer"}, {false,"levels","integer"},
             {false,"vertex_type","string"}, {false,"index_type","string"}, {false,"epsilon","real"},
-            {false,"execution_mode","string"}, {false,"backend","string"}, {false,"device","integer"}};
+            {false,"execution_mode","string"}, {false,"backend","string"}, {false,"device","integer"},
+            {false,"ranges","buffer"}};
         return names;
     }
     symbol_value invoke(const scope_map& scope) const {
@@ -2007,6 +2008,11 @@ public:
         const auto triangles = decode_indexed_geometry(scope.get_value<binary_buffer>("vertices"),
             scope.get_value<binary_buffer>("indices"),scope.get_value_or<std::string>("vertex_type",""),
             scope.get_value_or<std::string>("index_type",""));
+        arena_vector<indexed_triangle_range> ranges;
+        if(scope.has("ranges")) {
+            ranges=decode_indexed_ranges(scope.get_value<binary_buffer>("ranges"),triangles);
+            options.ranges=ranges;
+        }
         return hierarchical_traversal(triangles,*scope.get_value<Storage*>("input"),
             *scope.get_value<Storage*>("seed"),options).release();
     }

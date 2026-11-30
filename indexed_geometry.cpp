@@ -50,6 +50,86 @@ voxel_desc_t descriptor(const std::string& type) {
     throw std::invalid_argument("Unknown voxel value format: " + type);
 }
 }
+indexed_triangle_range::indexed_triangle_range(buffer_view<const voxel_triangle> triangles,size_t first,size_t count)
+    : first_(first),count_(count) {
+    if(!count || first>triangles.size() || count>triangles.size()-first)
+        throw std::invalid_argument("Triangle range is empty or outside the triangle buffer");
+    for(int a=0;a<3;++a) {
+        lower_[a]=std::numeric_limits<double>::infinity();
+        upper_[a]=-std::numeric_limits<double>::infinity();
+    }
+    for(size_t i=first;i<first+count;++i) for(int v=0;v<3;++v) for(int a=0;a<3;++a) {
+        const double value=triangles[i][3*v+a];
+        if(!std::isfinite(value)) throw std::invalid_argument("Non-finite triangle range coordinate");
+        lower_[a]=std::min(lower_[a],value);upper_[a]=std::max(upper_[a],value);
+    }
+}
+void validate_indexed_ranges(buffer_view<const indexed_triangle_range> ranges,size_t triangle_count) {
+    size_t end=0;
+    for(const auto& range:ranges) {
+        if(range.first()!=end || !range.count() || end>triangle_count || range.count()>triangle_count-end)
+            throw std::invalid_argument("Triangle ranges must be a contiguous complete partition");
+        end+=range.count();
+    }
+    if(end!=triangle_count) throw std::invalid_argument("Triangle ranges must cover every triangle");
+}
+arena_vector<indexed_triangle_range> decode_indexed_ranges(const binary_buffer& input,
+    buffer_view<const voxel_triangle> triangles) {
+    if(input.scalar()!=buffer_scalar::bytes && input.scalar()!=buffer_scalar::uint32)
+        throw std::invalid_argument("Triangle ranges require uint32 pairs");
+    if(input.size()%8) throw std::invalid_argument("Triangle ranges require complete uint32 pairs");
+    arena_vector<indexed_triangle_range> ranges;
+    ranges.reserve(input.size()/8);
+    for(size_t offset=0;offset<input.size();offset+=8)
+        ranges.emplace_back(triangles,size_t(read_unsigned(input.data()+offset,4)),
+                            size_t(read_unsigned(input.data()+offset+4,4)));
+    validate_indexed_ranges(ranges,triangles.size());
+    return ranges;
+}
+bool indexed_triangle_range::intersects_domain(const chunked_voxel_storage& domain,double epsilon,
+    voxelizer_execution_mode mode) const {
+    const auto counts=domain.num_chunks();
+    const auto extent=domain.extents();
+    const auto cs=domain.chunk_size();
+    const double size=domain.voxel_size();
+    size_t lo[3],hi[3];
+    for(int a=0;a<3;++a) {
+        // Outward world-space guard also keeps carried rejections conservative
+        // across repeated division of voxel widths and translated coordinates.
+        const double magnitude=std::max({1.,std::abs(lower_[a]),std::abs(upper_[a]),std::abs(domain.origin().get(a))});
+        const double guard=64*std::numeric_limits<double>::epsilon()*magnitude;
+        const double lower=std::nextafter(lower_[a]-guard,-std::numeric_limits<double>::infinity());
+        const double upper=std::nextafter(upper_[a]+guard,std::numeric_limits<double>::infinity());
+        double first,last;
+        if(mode==voxelizer_execution_mode::two_pass) {
+            // Match triangle_voxelizer::Convert: normalize first, then epsilon
+            // in voxel units, then chunk projection. World-space tests can lose
+            // near-face contacts introduced by that normalization.
+            const double low=(lower-domain.origin().get(a))/size;
+            const double high=(upper-domain.origin().get(a))/size;
+            const double e=epsilon/size;
+            if(!std::isfinite(low) || !std::isfinite(high) || !std::isfinite(e))
+                return true; // Cannot certify rejection; leave validation to the executor.
+            first=std::ceil((low-e)/cs)-1.;last=std::floor((high+e)/cs);
+        } else {
+            // Match rasterize_single_pass, including clipping in voxel units.
+            const double low=(lower-domain.origin().get(a)-epsilon)/size;
+            const double high=(upper-domain.origin().get(a)+epsilon)/size;
+            if(high<0 || low>double(extent.get(a))) return false;
+            if(!std::isfinite(low) || !std::isfinite(high))
+                return true;
+            first=std::floor(std::max(0.,std::ceil(low)-1.)/cs);
+            last=std::floor(std::min(double(extent.get(a)-1),std::floor(high))/cs);
+        }
+        if(last<0 || first>=double(counts.get(a))) return false;
+        lo[a]=size_t(std::max(0.,first));hi[a]=size_t(std::min(double(counts.get(a)-1),last));
+    }
+    // The chunk directory is X-fastest. Null chunks are inactive; allocated
+    // zero primitives still belong to the domain and must participate.
+    for(size_t z=lo[2];z<=hi[2];++z) for(size_t y=lo[1];y<=hi[1];++y) for(size_t x=lo[0];x<=hi[0];++x)
+        if(domain.get_chunk(make_vec(x,y,z))) return true;
+    return false;
+}
 arena_vector<voxel_triangle> decode_indexed_geometry(const binary_buffer& vertices,
     const binary_buffer& indices,const std::string& vertex_type,const std::string& index_type) {
     const auto vt=format(vertices,vertex_type,buffer_scalar::float32);

@@ -1,4 +1,5 @@
 #include "triangle_voxelizer.h"
+#include "indexed_geometry.h"
 #include "storage.h"
 #include "polyfill.h"
 #include <algorithm>
@@ -7,14 +8,19 @@
 // Triangle-by-triangle rasterization, allocating chunks when a hit is found.
 void rasterize_single_pass(buffer_view<const voxel_triangle> triangles, chunked_voxel_storage& barrier,
                double epsilon, const chunked_voxel_storage* domain) {
+    rasterize_single_pass(indexed_triangle_source(triangles),barrier,epsilon,domain);
+}
+void rasterize_single_pass(const indexed_triangle_source& triangles,chunked_voxel_storage& barrier,
+               double epsilon,const chunked_voxel_storage* domain) {
     if (!std::isfinite(epsilon) || epsilon < 0) throw std::invalid_argument("Invalid voxelizer epsilon");
-    for (const auto& triangle : triangles) for (double v : triangle)
+    triangles.for_each([&](const voxel_triangle& triangle) { for (double v : triangle)
         if (!std::isfinite(v)) throw std::invalid_argument("Triangle coordinates must be finite");
+    });
     const size_t cs = barrier.chunk_size();
     const double size = barrier.voxel_size();
     const auto extent = barrier.extents();
     double half[3] = {size/2+epsilon,size/2+epsilon,size/2+epsilon};
-    for (const auto& triangle : triangles) {
+    triangles.for_each([&](const voxel_triangle& triangle) {
         vec_n<3,size_t> lo, hi;
         bool outside = false;
         for (int a = 0; a < 3; ++a) {
@@ -24,7 +30,7 @@ void rasterize_single_pass(buffer_view<const voxel_triangle> triangles, chunked_
             lo.get(a) = size_t(std::max(0.,std::ceil(low)-1.));
             hi.get(a) = size_t(std::min(double(extent.get(a)-1),std::floor(high)));
         }
-        if (outside) continue;
+        if (outside) return;
         const auto first = lo/cs, last = hi/cs;
         double vertices[3][3];
         for (int i = 0; i < 3; ++i) for (int a = 0; a < 3; ++a) vertices[i][a] = triangle[3*i+a];
@@ -45,5 +51,5 @@ void rasterize_single_pass(buffer_view<const voxel_triangle> triangles, chunked_
                                 if (triBoxOverlap(center,half,vertices)) barrier.Set(p);
                             }
                 }
-    }
+    });
 }

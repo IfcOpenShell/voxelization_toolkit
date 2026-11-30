@@ -87,4 +87,112 @@ TEST(IndexedGeometry, ExecutionModesAndOptionalCommands) {
     EXPECT_EQ(commands.count("parse"),0);
 #endif
 }
+
+TEST(IndexedGeometry, ValidatedProductRangesAndConservativeProjection) {
+    const auto triangles=decode_indexed_geometry(buffer(vertices),buffer(indices));
+    const auto ranges=decode_indexed_ranges(buffer(std::vector<uint32_t>{0,6,6,6},buffer_scalar::uint32),triangles);
+    ASSERT_EQ(ranges.size(),2);
+    EXPECT_EQ(ranges[1].first(),6);
+    EXPECT_EQ(ranges[1].count(),6);
+    indexed_range_mask mask(2);mask.disable(0);
+    indexed_triangle_source stream(triangles,ranges,mask.words());
+    size_t visited=0;
+    stream.for_each([&](const voxel_triangle& triangle) { EXPECT_EQ(triangle,triangles[6+visited]);++visited; });
+    EXPECT_EQ(visited,6);
+    EXPECT_EQ(stream.size(),6);
+    mask.disable(1);
+    EXPECT_TRUE(indexed_triangle_source(triangles,ranges,mask.words()).empty());
+    const std::vector<uint64_t> invalid_padding{4},invalid_length;
+    EXPECT_THROW(indexed_triangle_source(triangles,ranges,invalid_padding),std::invalid_argument);
+    EXPECT_THROW(indexed_triangle_source(triangles,ranges,invalid_length),std::invalid_argument);
+    for(const auto& bad: {std::vector<uint32_t>{0,0},std::vector<uint32_t>{0,13},
+        std::vector<uint32_t>{1,11},std::vector<uint32_t>{0,5,6,6},std::vector<uint32_t>{0,7,6,6},
+        std::vector<uint32_t>{0,6},std::vector<uint32_t>{0},std::vector<uint32_t>{0,UINT32_MAX}})
+        EXPECT_THROW(decode_indexed_ranges(buffer(bad,buffer_scalar::uint32),triangles),std::invalid_argument);
+    EXPECT_THROW(decode_indexed_ranges(buffer(std::vector<uint16_t>{0,12},buffer_scalar::uint16),triangles),std::invalid_argument);
+    EXPECT_THROW(decode_indexed_ranges({},triangles),std::invalid_argument);
+
+    // A zero primitive belongs to the domain. Strict world-space rejection would
+    // lose this near-Z=0 contact after the executor normalizes its coordinates.
+    const std::vector<voxel_triangle> near_face{{.2,.2,2.220446049250313e-16,
+        .8,.2,2.220446049250313e-16,.2,.8,1.}};
+    const indexed_triangle_range range(near_face,0,1);
+    chunked_voxel_storage domain(0.,0.,-8.,.0625,16,16,144,8);
+    domain.create_constant(make_vec<size_t>(0,0,15),0);
+    EXPECT_TRUE(range.intersects_domain(domain,0.,voxelizer_execution_mode::two_pass));
+    EXPECT_TRUE(range.intersects_domain(domain,0.,voxelizer_execution_mode::single_pass));
+    chunked_voxel_storage empty(0.,0.,-8.,.0625,16,16,144,8);
+    EXPECT_FALSE(range.intersects_domain(empty,0.,voxelizer_execution_mode::two_pass));
+}
+
+TEST(IndexedGeometry, RangeBitmaskCrossesWordsAndPreservesDisabledBits) {
+    indexed_range_mask mask(130);
+    EXPECT_EQ(mask.words().size(),3);
+    EXPECT_EQ(mask.count(),130);
+    for(size_t id: {size_t(0),size_t(63),size_t(64),size_t(129)}) { mask.disable(id);mask.disable(id); }
+    EXPECT_EQ(mask.count(),126);
+    std::vector<size_t> visited;
+    mask.for_each_enabled([&](size_t id) { visited.push_back(id); });
+    ASSERT_EQ(visited.size(),126);
+    EXPECT_TRUE(std::is_sorted(visited.begin(),visited.end()));
+    for(size_t id: {size_t(0),size_t(63),size_t(64),size_t(129)}) EXPECT_FALSE(mask.enabled(id));
+    mask.for_each_enabled([&](size_t id) { mask.disable(id); });
+    EXPECT_EQ(mask.count(),0);
+    EXPECT_EQ(mask.words()[2],0);
+    size_t calls=0;mask.for_each_enabled([&](size_t) { ++calls; });EXPECT_EQ(calls,0);
+    EXPECT_THROW(mask.disable(130),std::out_of_range);
+    indexed_range_mask empty(0);EXPECT_EQ(empty.words().size(),0);EXPECT_EQ(empty.count(),0);
+}
+
+TEST(IndexedGeometry, ProductRangeCullingPreservesFullHierarchicalMasks) {
+    // An outer surface and a disconnected interior object are separate products.
+    // The latter must not enter the fine executor after the coarse classification.
+    for(const auto mode: {"single_pass","two_pass"}) for(const int factor: {2,3}) {
+        std::vector<double> points;
+        std::vector<uint32_t> faces;
+        const std::array<double,3> translation{{1000000.1,-2000000.2,3000000.3}};
+        for(int product=0;product<2;++product) {
+            const double edge=product?.25:6.;
+            const double lower=product?3.1:.2;
+            for(size_t i=0;i<vertices.size();i+=3) for(int a=0;a<3;++a)
+                points.push_back(translation[a]+lower+(double(vertices[i+a])-double(vertices[0]))*edge);
+            for(auto i:indices) faces.push_back(i+uint32_t(product*8));
+        }
+        const auto v=buffer(points,buffer_scalar::float64),i=buffer(faces,buffer_scalar::uint32);
+        const auto triangles=decode_indexed_geometry(v,i);
+        const auto ranges=decode_indexed_ranges(buffer(std::vector<uint32_t>{0,12,12,12}),triangles);
+        indexed_voxelization_options voxelization;
+        voxelization.voxel_size=.4;voxelization.chunk_size=2;voxelization.padding=3;
+        voxelization.execution=select_voxelizer(mode);
+        auto coarse=voxelize_indexed_geometry(v,i,voxelization);
+        auto seed=std::unique_ptr<chunked_voxel_storage>(coarse->empty_copy());
+        seed->Set(make_vec<size_t>(0,0,0));
+        hierarchical_traversal_options options;
+        options.levels=2;options.factor=factor;options.epsilon=1e-8;options.voxelizer=select_voxelizer(mode);
+        auto expected=hierarchical_traversal(triangles,*coarse,*seed,options);
+        hierarchical_traversal_statistics statistics;
+        options.ranges=ranges;options.statistics=&statistics;
+        auto actual=hierarchical_traversal(triangles,*coarse,*seed,options);
+        ASSERT_TRUE((actual->num_chunks()==expected->num_chunks()).all());
+        EXPECT_EQ(actual->count(),expected->count());
+        const auto counts=actual->num_chunks();
+        const size_t cs=actual->chunk_size();
+        for(size_t z=0;z<counts.get(2);++z) for(size_t y=0;y<counts.get(1);++y) for(size_t x=0;x<counts.get(0);++x) {
+            const auto c=make_vec(x,y,z);
+            const auto a=actual->get_chunk(c),b=expected->get_chunk(c);
+            ASSERT_EQ(a!=nullptr,b!=nullptr);
+            if(!a) continue;
+            EXPECT_EQ(a->is_explicit(),b->is_explicit());
+            for(size_t k=0;k<cs;++k) for(size_t j=0;j<cs;++j) for(size_t n=0;n<cs;++n) {
+                const auto p=c*cs+make_vec(n,j,k);
+                ASSERT_EQ(actual->Get(p),expected->Get(p));
+            }
+        }
+        ASSERT_EQ(statistics.levels.size(),2);
+        EXPECT_EQ(statistics.levels[0].input_ranges,2);
+        EXPECT_EQ(statistics.levels[0].active_ranges,1);
+        EXPECT_EQ(statistics.levels[1].input_ranges,statistics.levels[0].active_ranges);
+        EXPECT_EQ(statistics.levels[1].active_triangles,12);
+    }
+}
 }

@@ -80,6 +80,8 @@ std::unique_ptr<chunked_voxel_storage> hierarchical_traversal(
     if (!std::isfinite(options.epsilon) || options.epsilon < 0.)
         throw std::invalid_argument("Invalid hierarchical traversal epsilon");
     if (input.base()) throw std::invalid_argument("Hierarchical traversal requires an owning input grid");
+    if (!options.ranges.empty()) validate_indexed_ranges(options.ranges,triangles.size());
+    if (options.statistics) options.statistics->levels.clear();
     for (const auto& t : triangles) for (double v : t)
         if (!std::isfinite(v)) throw std::invalid_argument("Non-finite triangle coordinate");
 
@@ -120,6 +122,7 @@ std::unique_ptr<chunked_voxel_storage> hierarchical_traversal(
         portable = std::make_unique<triangle_voxelizer>(options.voxelizer);
     size_t scale = 1;
     const size_t cs = input.chunk_size(), capacity = multiply(multiply(cs,cs),cs);
+    indexed_range_mask active_ranges(options.ranges.size());
 
     for (size_t iteration = 0; iteration < options.levels; ++iteration) {
         const auto& parent = *history.back().exterior;
@@ -155,12 +158,36 @@ std::unique_ptr<chunked_voxel_storage> hierarchical_traversal(
                         // Traversal materializes it only when an exterior cell is reached.
                         fine.exterior->create_constant(child,0);
                     }
-        if (fine.chunks.empty()) return std::move(fine.exterior);
+        hierarchical_refinement_statistics statistics;
+        statistics.input_ranges=active_ranges.count();statistics.domain_chunks=fine.chunks.size();
+        if (fine.chunks.empty()) {
+            if(options.statistics) options.statistics->levels.push_back(statistics);
+            return std::move(fine.exterior);
+        }
+        indexed_triangle_source fine_triangles(triangles);
+        if(!options.ranges.empty()) {
+            // Domains are nested. A disabled component/range bit stays clear;
+            // no triangle payload or range-ID array is compacted between levels.
+            size_t triangle_count=0;
+            active_ranges.for_each_enabled([&](size_t id) {
+                const auto& range=options.ranges[id];
+                if(!range.intersects_domain(*fine.exterior,options.epsilon,options.voxelizer.execution_mode)) {
+                    active_ranges.disable(id);return;
+                }
+                triangle_count+=range.count();
+            });
+            // One borrowed stream and one global executor call, never one call
+            // per product. Avoid an intermediate world-coordinate packing copy.
+            if(triangle_count!=triangles.size())
+                fine_triangles=indexed_triangle_source(triangles,options.ranges,active_ranges.words());
+        }
+        statistics.active_ranges=active_ranges.count();statistics.active_triangles=fine_triangles.size();
+        if(options.statistics) options.statistics->levels.push_back(statistics);
         std::unique_ptr<chunked_voxel_storage> barrier(fine.exterior->empty_copy());
         // The domain lives in fine.exterior. Empty barrier chunks remain null;
         // the voxelizer allocates only chunks touched by the original triangles.
-        if (portable) portable->Convert(triangles,*barrier,options.epsilon,fine.exterior.get());
-        else rasterize_single_pass(triangles,*barrier,options.epsilon,fine.exterior.get());
+        if (portable) portable->Convert(fine_triangles,*barrier,options.epsilon,fine.exterior.get());
+        else rasterize_single_pass(fine_triangles,*barrier,options.epsilon,fine.exterior.get());
 
         auto& exterior = *fine.exterior;
         const auto fine_extent = exterior.extents();

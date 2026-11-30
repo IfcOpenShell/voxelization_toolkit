@@ -26,6 +26,8 @@ export interface IndexedOptions {
 export interface HierarchicalTraversalOptions extends Pick<IndexedOptions,
   'vertex_type' | 'index_type' | 'execution_mode' | 'backend' | 'device' | 'epsilon'> {
   factor?: number; levels?: number;
+  /** Little-endian uint32 (firstTriangle, triangleCount) pairs covering the mesh. */
+  ranges?: BufferInput;
 }
 export interface VoxelToolkit {
   readonly liveHandles: number;

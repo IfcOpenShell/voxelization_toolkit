@@ -1,4 +1,5 @@
 #include "triangle_voxelizer.h"
+#include "indexed_geometry.h"
 #include "triangle_backend.h"
 #include "storage.h"
 #include <algorithm>
@@ -35,6 +36,12 @@ void triangle_voxelizer::Convert(buffer_view<const voxel_triangle> input,
                                 chunked_voxel_storage& storage, double epsilon,
                                 const chunked_voxel_storage* domain,
                                 voxelization_statistics* statistics) {
+    Convert(indexed_triangle_source(input),storage,epsilon,domain,statistics);
+}
+void triangle_voxelizer::Convert(const indexed_triangle_source& input,
+                                chunked_voxel_storage& storage,double epsilon,
+                                const chunked_voxel_storage* domain,
+                                voxelization_statistics* statistics) {
     if (!std::isfinite(epsilon) || epsilon < 0.) throw std::invalid_argument("Invalid voxelizer epsilon");
     if (storage.base()) throw std::invalid_argument("Two-pass voxelization requires an owning storage, not a bounds view");
     if (domain && (domain->voxel_size() != storage.voxel_size() || domain->chunk_size() != storage.chunk_size()
@@ -62,13 +69,13 @@ void triangle_voxelizer::Convert(buffer_view<const voxel_triangle> input,
     // Translate before uploading to retain precision for georeferenced models.
     arena_vector<double> triangles;
     triangles.reserve(input.size()*9);
-    for (const auto& triangle : input) {
+    input.for_each([&](const voxel_triangle& triangle) {
         for (int i = 0; i < 9; ++i) {
             const double value = (triangle[i] - storage.origin().get(i%3)) / storage.voxel_size();
             if (!std::isfinite(value)) throw std::invalid_argument("Non-finite triangle coordinate");
             triangles.push_back(value);
         }
-    }
+    });
 
     // Broad phase: only enumerate chunks in each triangle's clipped AABB.
     // Sort pairs by chunk to build short, contiguous triangle lists for the fine pass.

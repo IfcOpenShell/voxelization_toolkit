@@ -5,12 +5,22 @@
 #include "voxelizer_options.h"
 #include "storage.h"
 #include "buffer_view.h"
+#include "indexed_geometry.h"
+
+struct hierarchical_refinement_statistics {
+    size_t input_ranges=0,active_ranges=0,active_triangles=0,domain_chunks=0;
+};
+struct hierarchical_traversal_statistics {
+    arena_vector<hierarchical_refinement_statistics> levels;
+};
 
 struct hierarchical_traversal_options {
     size_t factor = 2;
     size_t levels = 1;
     double epsilon = 1e-9;
     voxelizer_options voxelizer;
+    buffer_view<const indexed_triangle_range> ranges{nullptr,size_t(0)};
+    hierarchical_traversal_statistics* statistics=nullptr;
 };
 
 // input contains the coarse surface barrier; seeds identify empty exterior cells.

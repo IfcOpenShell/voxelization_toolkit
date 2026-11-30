@@ -88,6 +88,34 @@ describe('compiled WASM command registry',()=>{
     zero.dispose();
     expect(()=>zero.hasChunk(0,0,0)).toThrow(/disposed/);
   });
+  it('accepts masked mesh ranges and rejects malformed partitions',()=>{
+    // A second product entirely inside the shell must be excluded from fine
+    // staging. This exercises actual range compaction, not just an all-hit gate.
+    const outer=points.map(value=>2.2+(value-2.2)*4);
+    const inner=points.map(value=>4.1+(value-2.2)*.25);
+    const vertices=new Float32Array([...outer,...inner]);
+    const elementFaces=[...faces,...faces.map(i=>i+8)];
+    // Repeat the same geometry so a per-triangle range partition spans three
+    // 64-bit words, including rejected interior ranges across bit 63/64.
+    const indices=new Uint32Array(Array.from({length:7},()=>elementFaces).flat());
+    const coarse=keep(toolkit.voxelizeIndexed(vertices,indices));
+    const seed=keep(toolkit.run('constant_like',[coarse,0]));
+    keep(toolkit.run('set',[0,0,0],{input:seed}));
+    for(const execution_mode of ['single_pass','two_pass']) {
+      const original=keep(toolkit.hierarchicalTraversalIndexed(coarse,vertices,indices,seed,{levels:2,execution_mode}));
+      const ranges=new Uint32Array(Array.from({length:indices.length/3},(_,i)=>[i,1]).flat());
+      const filtered=keep(toolkit.hierarchicalTraversalIndexed(coarse,vertices,indices,seed,{levels:2,execution_mode,ranges}));
+      expect(filtered.info()).toEqual(original.info());
+      expect(filtered.hasChunk(16,16,16)).toBe(false);
+      ranges.fill(999);
+      expect(filtered.count()).toBe(original.count());
+    }
+    for(const ranges of [new Uint32Array([0]),new Uint32Array([0,6]),new Uint32Array([1,11]),new Float32Array([0,12])]) {
+      const before=toolkit.liveHandles;
+      expect(()=>toolkit.hierarchicalTraversalIndexed(coarse,vertices,indices,seed,{ranges})).toThrow(/range/);
+      expect(toolkit.liveHandles).toBe(before);
+    }
+  });
   it('accepts byte buffers and retains results after input mutation',()=>{
     const vertices=new Float32Array(points), indices=new Uint32Array(faces);
     const grid=keep(toolkit.voxelizeIndexed(new DataView(vertices.buffer),indices.buffer));

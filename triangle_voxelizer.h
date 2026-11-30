@@ -6,6 +6,7 @@
 #include <memory>
 #include <cstddef>
 class chunked_voxel_storage;
+class indexed_triangle_source;
 
 // Synchronized wall times, including transfers in the corresponding kernel phase.
 struct voxelization_statistics {
@@ -17,6 +18,8 @@ struct voxelization_statistics {
 bool triangle_voxelizer_available(voxelizer_backend backend = voxelizer_backend::cpu);
 void rasterize_single_pass(buffer_view<const voxel_triangle>, chunked_voxel_storage&,
                           double epsilon = 0., const chunked_voxel_storage* domain = nullptr);
+void rasterize_single_pass(const indexed_triangle_source&,chunked_voxel_storage&,
+                          double epsilon = 0.,const chunked_voxel_storage* domain = nullptr);
 void require_triangle_voxelizer(voxelizer_backend backend);
 
 // Owns a device and reusable kernels; an instance is not thread-safe.
@@ -28,6 +31,9 @@ public:
     explicit triangle_voxelizer(const voxelizer_options& = select_voxelizer("two_pass"));
     ~triangle_voxelizer();
     void Convert(buffer_view<const voxel_triangle>, chunked_voxel_storage&, double epsilon = 0.,
+                 const chunked_voxel_storage* domain = nullptr,
+                 voxelization_statistics* statistics = nullptr);
+    void Convert(const indexed_triangle_source&,chunked_voxel_storage&,double epsilon = 0.,
                  const chunked_voxel_storage* domain = nullptr,
                  voxelization_statistics* statistics = nullptr);
 };
