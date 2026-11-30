@@ -140,6 +140,14 @@ num = count(floors_surface)
 
 A list of available commands is provide below.
 
+## Temporary storage
+
+Heap allocation is the default. Native `--storage-dir PATH`, `VOXEL_STORAGE_DIR`,
+or Python/C++ `set_storage_dir(path)` select an existing writable directory for
+new voxel/scratch allocations; an empty path selects heap. Existing allocations
+keep their original arena. Files are reclaimed after the last owner or process exit;
+they cannot be reopened as persistent grids. WASM uses heap allocation.
+
 ## Available commands:
 
 ### assert()
