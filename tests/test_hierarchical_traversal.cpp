@@ -63,6 +63,7 @@ void compare_domain(const std::vector<voxel_triangle>& triangles, chunked_voxel_
             for (size_t x = 0; x < counts.get(0); ++x) {
                 const auto c = make_vec(x,y,z);
                 if (!actual.get_chunk(c)) continue;
+                if (!actual.get_chunk(c)->count()) EXPECT_FALSE(actual.get_chunk(c)->is_explicit());
                 ++allocated;
                 for (size_t k = 0; k < cs; ++k)
                     for (size_t j = 0; j < cs; ++j)

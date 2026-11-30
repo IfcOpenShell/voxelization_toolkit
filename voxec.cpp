@@ -18,6 +18,7 @@ voxel_operation_map::map_t& voxel_operation_map::map() {
 		m.insert(std::make_pair(std::string("voxelize"), &instantiate<op_voxelize<chunked_voxel_storage>>));
 #endif
 		m.insert(std::make_pair(std::string("voxelize_indexed"), &instantiate<op_voxelize_indexed<chunked_voxel_storage>>));
+        m.insert(std::make_pair(std::string("hierarchical_traversal_indexed"), &instantiate<op_hierarchical_traversal_indexed<chunked_voxel_storage>>));
 		// m.insert(std::make_pair(std::string("voxelize_ids"), &instantiate<op_voxelize_ids<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("fill_gaps"), &instantiate<op_fill_gaps<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("offset"), &instantiate<op_offset<chunked_voxel_storage>>));

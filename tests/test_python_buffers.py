@@ -45,6 +45,19 @@ class BufferVoxelization(unittest.TestCase):
             self.assertEqual(voxec.run("count",self.mesh(v,i,method="volume",execution_mode=mode)),125)
             self.assertEqual(voxec.run("count",self.mesh(v,i,type="uint32",execution_mode=mode)),98)
 
+    def test_indexed_explicit_grid_bounds_preserve_empty_chunks(self):
+        template = voxec.chunked_voxel_storage(0.,0.,0.,.25,32,40,48,4)
+        for mode in ('single_pass','two_pass'):
+            result = self.mesh(array.array('f',VERTICES),array.array('I',INDICES),grid=template,execution_mode=mode)
+            self.assertEqual(voxec.run('count',result),98)
+            self.assertEqual(result.chunk_summary()['origin'],(0.,0.,0.))
+            self.assertEqual(result.chunk_summary()['num_chunks'],(8,10,12))
+            self.assertEqual(result.chunk_summary()['zero_chunks'],0)
+            self.assertEqual(template.chunk_summary()['allocated_chunks'],0)
+        with self.assertRaisesRegex(RuntimeError,'template'):
+            voxec.run('voxelize_indexed',array.array('f',VERTICES),array.array('I',INDICES),
+                      grid=template,VOXELSIZE=.125,CHUNKSIZE=4)
+
     def test_numpy_protocol_and_input_lifetime(self):
         import numpy as np  # Test-only dependency; the extension uses no NumPy API.
         vertices=np.array(VERTICES,dtype=np.float32).reshape(-1,3)

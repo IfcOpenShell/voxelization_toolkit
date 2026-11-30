@@ -439,6 +439,8 @@ within allocated chunks means unreached or surface. For refined results, null ch
 are unclassified; complement only the allocated domain. Refinement cannot recover openings missed
 by the coarse grid.
 
+For indexed buffers use `hierarchical_traversal_indexed(coarse, vertices, indices, seed, ...)`.
+
 ### intersect()
 
 Returns the intersection of `a` and `b`.
@@ -765,6 +767,8 @@ are little-endian Float32 vertices/UInt32 indices by default; override with
 Options include `VOXELSIZE`, `CHUNKSIZE`, `method` (`surface`/`volume`), and `type`
 (`bit`, `uint8`, `uint32`, `normal_curvature`). Indexed input defaults to `two_pass` CPU,
 also accepts `execution_mode="single_pass"`, and requires no geometry SDK.
+Optional `grid` fixes origin, bounds and chunk layout (sizes must match); geometry
+outside it is clipped. Otherwise nonnegative `padding` expands bounds in voxels.
 
 Python accepts contiguous buffer objects, including NumPy arrays; NumPy is optional.
 

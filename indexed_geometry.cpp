@@ -89,7 +89,9 @@ std::unique_ptr<chunked_voxel_storage> voxelize_indexed_geometry(const binary_bu
     const auto padding_distance=options.voxel_size*options.padding;
     if(!std::isfinite(grid_scale) || !std::isfinite(padding_distance))
         throw std::out_of_range("Voxel grid scale or padding exceeds floating-point range");
-    const auto desc=descriptor(options.type);
+    auto desc=descriptor(options.type);
+    if(options.grid && (options.grid->voxel_size() != options.voxel_size || options.grid->chunk_size() != options.chunk_size))
+        throw std::invalid_argument("Indexed bounds template must match voxel and chunk size");
     const auto triangles=decode_indexed_geometry(vertices,indices,options.vertex_type,options.index_type);
     std::array<double,3> lower{}, upper{};
     if(!triangles.empty()) {
@@ -118,8 +120,10 @@ std::unique_ptr<chunked_voxel_storage> voxelize_indexed_geometry(const binary_bu
             throw std::length_error("Indexed mesh chunk array exceeds the address space");
         chunk_slots*=chunks;
     }
-    auto result=std::make_unique<chunked_voxel_storage>(lower[0],lower[1],lower[2],options.voxel_size,
-        dimensions[0],dimensions[1],dimensions[2],options.chunk_size,desc);
+    auto result=options.grid
+        ? std::unique_ptr<chunked_voxel_storage>(options.grid->empty_copy_as(&desc))
+        : std::make_unique<chunked_voxel_storage>(lower[0],lower[1],lower[2],options.voxel_size,
+            dimensions[0],dimensions[1],dimensions[2],options.chunk_size,desc);
     if(options.execution.execution_mode == voxelizer_execution_mode::single_pass) {
         if(options.execution.backend != voxelizer_backend::cpu || options.execution.device != 0)
             throw std::invalid_argument("single_pass requires CPU execution and device 0");

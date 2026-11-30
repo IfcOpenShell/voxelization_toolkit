@@ -4,6 +4,7 @@
 #include "voxel_triangles.h"
 #include "voxelizer_options.h"
 #include "storage.h"
+#include "buffer_view.h"
 
 struct hierarchical_traversal_options {
     size_t factor = 2;
@@ -17,7 +18,7 @@ struct hierarchical_traversal_options {
 // chunks define the refined domain, including allocated chunks with zero visits.
 // Null chunks are outside that domain, not classified as interior.
 std::unique_ptr<chunked_voxel_storage> hierarchical_traversal(
-    const std::vector<voxel_triangle>& triangles, chunked_voxel_storage& input,
+    buffer_view<const voxel_triangle> triangles, chunked_voxel_storage& input,
     chunked_voxel_storage& seeds, const hierarchical_traversal_options& options = {});
 
 #endif

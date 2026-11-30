@@ -56,6 +56,36 @@ std::string configured_storage_dir() { return ::get_storage_dir(); }
 }
 
 %extend chunked_voxel_storage {
+    PyObject* chunk_summary() const {
+        unsigned long long allocated=0, explicit_chunks=0, zero=0, full=0, mixed=0, exterior=0;
+        const auto shape=$self->num_chunks();
+        const auto cs=$self->chunk_size();
+        const auto capacity=cs*cs*cs;
+        for (size_t z=0;z<shape.get(2);++z)
+            for (size_t y=0;y<shape.get(1);++y)
+                for (size_t x=0;x<shape.get(0);++x) {
+                    const auto c=$self->get_chunk(make_vec(x,y,z));
+                    if (!c) continue;
+                    ++allocated;
+                    explicit_chunks+=c->is_explicit();
+                    const auto n=c->count();
+                    exterior+=n;
+                    zero+=!n; full+=n==capacity; mixed+=n>0 && n<capacity;
+                }
+        const auto origin=$self->origin();
+        return Py_BuildValue("{s:d,s:K,s:(ddd),s:(KKK),s:K,s:K,s:K,s:K,s:K,s:K,s:K}",
+            "voxel_size",$self->voxel_size(),"chunk_size",(unsigned long long)cs,
+            "origin",origin.get(0),origin.get(1),origin.get(2),
+            "num_chunks",(unsigned long long)shape.get(0),(unsigned long long)shape.get(1),(unsigned long long)shape.get(2),
+            "allocated_chunks",allocated,"explicit_chunks",explicit_chunks,"zero_chunks",zero,
+            "full_chunks",full,"mixed_chunks",mixed,"occupied_voxels",exterior,
+            "chunk_slots",(unsigned long long)(shape.get(0)*shape.get(1)*shape.get(2)));
+    }
+    void write_snapshot(const std::string& stem) const {
+        voxel_writer writer;
+        writer.SetVoxels(const_cast<chunked_voxel_storage*>($self));
+        writer.Write(stem);
+    }
 	std::vector<chunked_voxel_storage*> components() const {
 		std::vector<chunked_voxel_storage*> comps;
 		connected_components((chunked_voxel_storage*)$self, [&comps](chunked_voxel_storage* c) {

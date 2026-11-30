@@ -73,7 +73,7 @@ bool known_exterior(const std::vector<level>& history, size_t at, grid_index p, 
 }
 
 std::unique_ptr<chunked_voxel_storage> hierarchical_traversal(
-    const std::vector<voxel_triangle>& triangles, chunked_voxel_storage& input,
+    buffer_view<const voxel_triangle> triangles, chunked_voxel_storage& input,
     chunked_voxel_storage& seeds, const hierarchical_traversal_options& options) {
     if (options.factor < 2 || options.factor > size_t(std::numeric_limits<int>::max()))
         throw std::invalid_argument("Refinement factor must be an integer of at least two");
@@ -151,11 +151,14 @@ std::unique_ptr<chunked_voxel_storage> hierarchical_traversal(
                     for (size_t x = 0; x < options.factor; ++x) {
                         const auto child = c*options.factor+make_vec(x,y,z);
                         fine.chunks.push_back(child);
-                        fine.exterior->ensure_continuous_chunk(child);
+                        // A zero primitive records the domain without a dense payload.
+                        // Traversal materializes it only when an exterior cell is reached.
+                        fine.exterior->create_constant(child,0);
                     }
         if (fine.chunks.empty()) return std::move(fine.exterior);
         std::unique_ptr<chunked_voxel_storage> barrier(fine.exterior->empty_copy());
-        for (const auto& c : fine.chunks) barrier->ensure_continuous_chunk(c);
+        // The domain lives in fine.exterior. Empty barrier chunks remain null;
+        // the voxelizer allocates only chunks touched by the original triangles.
         if (portable) portable->Convert(triangles,*barrier,options.epsilon,fine.exterior.get());
         else rasterize_single_pass(triangles,*barrier,options.epsilon,fine.exterior.get());
 

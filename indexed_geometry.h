@@ -19,6 +19,8 @@ struct indexed_voxelization_options {
     std::string method = "surface";
     std::string vertex_type, index_type;
     double epsilon = 0.;
+    // Optional bounds template; only its grid geometry is used, never its values.
+    const chunked_voxel_storage* grid = nullptr;
     voxelizer_options execution = select_voxelizer("two_pass");
 };
 std::unique_ptr<chunked_voxel_storage> voxelize_indexed_geometry(const binary_buffer& vertices,

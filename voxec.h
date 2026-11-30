@@ -713,7 +713,7 @@ public:
             {false,"type","string"}, {false,"method","string"},
             {false,"vertex_type","string"}, {false,"index_type","string"},
             {false,"backend","string"}, {false,"device","integer"}, {false,"epsilon","real"},
-            {false,"execution_mode","string"}};
+            {false,"execution_mode","string"}, {false,"padding","integer"}, {false,"grid","voxels"}};
         return names;
     }
     symbol_value invoke(const scope_map& scope) const {
@@ -722,7 +722,10 @@ public:
         const auto cs=scope.get_value<int>("CHUNKSIZE");
         if(cs <= 0) throw std::invalid_argument("Chunk size must be positive");
         options.chunk_size=size_t(cs);
-        options.padding=get_padding();
+        const int padding=scope.get_value_or<int>("padding",int(get_padding()));
+        if(padding < 0) throw std::invalid_argument("Padding must be non-negative");
+        options.padding=size_t(padding);
+        if(scope.has("grid")) options.grid=scope.get_value<Storage*>("grid");
         options.type=scope.get_value_or<std::string>("type","bit");
         options.method=scope.get_value_or<std::string>("method","surface");
         options.vertex_type=scope.get_value_or<std::string>("vertex_type","");
@@ -1976,6 +1979,37 @@ public:
 
 		return output;
 	}
+};
+
+template <typename Storage = chunked_voxel_storage>
+class op_hierarchical_traversal_indexed : public voxel_operation {
+public:
+    const std::vector<argument_spec>& arg_names() const {
+        static const std::vector<argument_spec> names{
+            {true,"input","voxels"}, {true,"vertices","buffer"}, {true,"indices","buffer"},
+            {true,"seed","voxels"}, {false,"factor","integer"}, {false,"levels","integer"},
+            {false,"vertex_type","string"}, {false,"index_type","string"}, {false,"epsilon","real"},
+            {false,"execution_mode","string"}, {false,"backend","string"}, {false,"device","integer"}};
+        return names;
+    }
+    symbol_value invoke(const scope_map& scope) const {
+        const int factor = scope.get_value_or<int>("factor",2);
+        const int levels = scope.get_value_or<int>("levels",1);
+        if (factor < 2 || levels < 0) throw std::invalid_argument("factor must be >= 2 and levels must be >= 0");
+        hierarchical_traversal_options options;
+        options.factor = size_t(factor);
+        options.levels = size_t(levels);
+        options.epsilon = scope.get_value_or<double>("epsilon",0.);
+        options.voxelizer = select_voxelizer(
+            scope.get_value_or<std::string>("execution_mode","two_pass"),
+            scope.get_value_or<std::string>("backend","cpu"),
+            scope.get_value_or<int>("device",0));
+        const auto triangles = decode_indexed_geometry(scope.get_value<binary_buffer>("vertices"),
+            scope.get_value<binary_buffer>("indices"),scope.get_value_or<std::string>("vertex_type",""),
+            scope.get_value_or<std::string>("index_type",""));
+        return hierarchical_traversal(triangles,*scope.get_value<Storage*>("input"),
+            *scope.get_value<Storage*>("seed"),options).release();
+    }
 };
 
 #ifdef WITH_OCCT
