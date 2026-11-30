@@ -100,7 +100,7 @@ std::string configured_storage_dir() { return ::get_storage_dir(); }
 		}
 		auto ijk_long = (make_vec<long>(i, j, k) - (acvs_voxels->grid_offset() * acvs_voxels->chunk_size()).as<long>());
 		auto ijk = ijk_long.as<size_t>();
-		if (!(ijk_long > 0).all() || !(ijk < $self->extents()).all()) {
+		if (!(ijk_long >= 0).all() || !(ijk < $self->extents()).all()) {
 			if ($self->value_bits() == 1) {
 				return PyBool_FromLong(0);			
 			} else if ($self->value_bits() == 32) {
@@ -137,57 +137,57 @@ std::string configured_storage_dir() { return ::get_storage_dir(); }
 			throw std::runtime_error("Unsupported data type, size: " + std::to_string($self->value_bits()));
 		}
 	}
-	std::pair<void*, size_t> get_domain_buffer() const {
-		auto acvs_voxels = $self;
-		if (!acvs_voxels) {
-			throw std::runtime_error("Unsupported");
-		}
-		auto offs = acvs_voxels->grid_offset() * acvs_voxels->chunk_size();
-		size_t oi, oj, ok;
-		offs.tie(oi, oj, ok);
-		auto a = $self->bounds();
-		auto extents = a[1] - a[0] + 1;
-		auto num_elements = extents.prod();
-
-		size_t elem_size_bytes;
-		if ($self->value_bits() == 1) {
-			elem_size_bytes = 1;
-		} else if ($self->value_bits() == 8) {
-			elem_size_bytes = 1;
-		} else if ($self->value_bits() == 32) {
-			elem_size_bytes = 4;
-		} else if ($self->value_bits() == sizeof(normal_and_curvature<int16_t>) * 8) {
-			elem_size_bytes = 16;
-		} else {
-			throw std::runtime_error("Unsupported data type, size: " + std::to_string($self->value_bits()));
-		}
-		
-		// @nb we choose float as that has the highest alignment requirements most likely 
-		void* data = new float[num_elements * elem_size_bytes / sizeof(float)];
-		
-		size_t index = 0;
-        BEGIN_LOOP_I2(a[0], a[1])
-			if (self->value_bits() == 1) {
-				((uint8_t*) (data))[index++] = self->Get(ijk) ? 1 : 0;
-			} else if (self->value_bits() == 8) {
-				uint8_t v;
-				self->Get(ijk, &v);
-				((uint8_t*) (data))[index++] = v;
-			} else if (self->value_bits() == 32) {
-				uint32_t v;
-				self->Get(ijk, &v);
-				((uint32_t*) (data))[index++] = v;
-            } else if (self->value_bits() == sizeof(normal_and_curvature<int16_t>) * 8) {
+    // XYZ C-order bytes. Default: occupied bounds; explicit box: local voxel
+    // coordinates, half-open. Owned Python bytes never borrow native storage.
+    PyObject* get_domain_buffer(long x0=-1, long y0=-1, long z0=-1,
+                                long x1=-1, long y1=-1, long z1=-1) const {
+        auto lo=make_vec(x0,y0,z0), hi=make_vec(x1,y1,z1);
+        if (x0==-1 && y0==-1 && z0==-1 && x1==-1 && y1==-1 && z1==-1) {
+            const auto b=$self->bounds();
+            if (!(b[0] <= b[1]).all()) return PyBytes_FromStringAndSize(nullptr,0);
+            lo=b[0].as<long>(); hi=(b[1]+1).as<long>();
+        }
+        if (!(lo >= 0).all() || !(hi >= lo).all() || !(hi.as<size_t>() <= $self->extents()).all())
+            throw std::runtime_error("Invalid local domain box");
+        const auto bits=$self->value_bits();
+        const size_t width=bits==1 || bits==8 ? 1 : bits==32 ? 4 :
+            bits==sizeof(normal_and_curvature<int16_t>)*8 ? 16 : 0;
+        if (!width) throw std::runtime_error("Unsupported domain value format");
+        size_t bytes=width;
+        for (size_t axis=0;axis<3;++axis) {
+            const auto n=static_cast<size_t>(hi.get(axis)-lo.get(axis));
+            if (n && bytes>static_cast<size_t>(PY_SSIZE_T_MAX)/n)
+                throw std::runtime_error("Domain buffer too large");
+            bytes*=n;
+        }
+        PyObject* result=PyBytes_FromStringAndSize(nullptr,static_cast<Py_ssize_t>(bytes));
+        if (!result) return nullptr;
+        char* dest=PyBytes_AS_STRING(result);
+        size_t offset=0;
+        BEGIN_LOOP2(lo.as<size_t>(),hi.as<size_t>())
+            if (bits==1) { *dest++=$self->Get(ijk) ? 1 : 0; }
+            else if (bits==8) { uint8_t v=0; $self->Get(ijk,&v); memcpy(dest+offset,&v,1); offset+=1; }
+            else if (bits==32) { uint32_t v=0; $self->Get(ijk,&v); memcpy(dest+offset,&v,4); offset+=4; }
+            else {
                 normal_and_curvature_t::storage_type v;
-                self->Get(ijk, &v);
-                auto vf = v.convert<float>();
-                for (size_t l = 0; l < 4; ++l) {
-                    ((float*)(data))[index++] = vf.nxyz_curv[l];
-                }
+                $self->Get(ijk,&v); auto f=v.convert<float>();
+                memcpy(dest+offset,f.nxyz_curv.data(),16); offset+=16;
             }
         END_LOOP;
-        return { data, num_elements * elem_size_bytes };
-	}
+        return result;
+    }
+    // XYZ C-order directory: 0 unallocated, 1 explicit, 2 primitive.
+    PyObject* get_chunk_domain_buffer() const {
+        const auto shape=$self->num_chunks();
+        PyObject* result=PyBytes_FromStringAndSize(nullptr,shape.prod());
+        if (!result) return nullptr;
+        char* dest=PyBytes_AS_STRING(result);
+        BEGIN_LOOP_ZERO_2(shape)
+            const auto c=$self->get_chunk(ijk);
+            *dest++=c ? (c->is_explicit() ? 1 : 2) : 0;
+        END_LOOP;
+        return result;
+    }
 	PyObject* get_domain() const {
 		auto acvs_voxels = $self;
 		if (!acvs_voxels) {
@@ -195,6 +195,7 @@ std::string configured_storage_dir() { return ::get_storage_dir(); }
 		}
 		auto offs = acvs_voxels->grid_offset() * acvs_voxels->chunk_size();
 		auto a = self->bounds();
+        if (!(a[0] <= a[1]).all()) return PyTuple_New(0);
         long oi, oj, ok;
         (offs + a[0].as<long>()).tie(oi, oj, ok);
         auto extents = a[1] - a[0] + 1;
@@ -219,7 +220,7 @@ std::string configured_storage_dir() { return ::get_storage_dir(); }
 		}
 		auto ijk_long = (make_vec<long>(i, j, k) - (acvs_voxels->grid_offset() * acvs_voxels->chunk_size()).as<long>());
 		auto ijk = ijk_long.as<size_t>();
-		if (!(ijk_long > 0).all() || !(ijk < $self->extents()).all()) {
+		if (!(ijk_long >= 0).all() || !(ijk < $self->extents()).all()) {
 			return false;
 		}
 		if ($self->value_bits() == 1) {
@@ -237,8 +238,8 @@ std::string configured_storage_dir() { return ::get_storage_dir(); }
 		auto offs = acvs_voxels->grid_offset() * acvs_voxels->chunk_size();
 		size_t i, j, k;
 		$self->GetVoxelX(x, i);
-		$self->GetVoxelX(y, j);
-		$self->GetVoxelX(z, k);
+		$self->GetVoxelY(y, j);
+		$self->GetVoxelZ(z, k);
 		return chunked_voxel_storage_get__SWIG_0($self, i + offs.get<0>(), j + offs.get<1>(), k + offs.get<2>());
 	}
 	std::array< vec_n<3, long>, 2 > world_bounds() const {

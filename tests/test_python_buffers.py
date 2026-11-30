@@ -33,6 +33,34 @@ class BufferVoxelization(unittest.TestCase):
     def mesh(self, vertices, indices, **options):
         return voxec.run("voxelize_indexed",vertices,indices,VOXELSIZE=.25,CHUNKSIZE=4,**options)
 
+    def test_domain_exports(self):
+        import numpy as np
+        empty=voxec.chunked_voxel_storage(-4.,-8.,-12.,1.,8,8,8,4)
+        self.assertEqual(empty.get_domain_buffer(), b'')
+        self.assertEqual(empty.get_domain(), ())
+        self.assertEqual(empty.get_chunk_domain_buffer(), bytes(8))
+        self.assertEqual(empty.get_domain_buffer(0,0,0,1,1,1), b'\0')
+        self.assertTrue(empty.set(-4,-8,-12,True))
+        self.assertTrue(empty.get(-4,-8,-12))
+        self.assertTrue(empty.get(-3.5,-7.5,-11.5))
+        self.assertEqual(empty.get_domain(), (((True,),),))
+        self.assertEqual(empty.get_domain_buffer(), b'\1')
+        self.assertEqual(empty.get_domain_buffer(0,0,0,1,1,1), b'\1')
+        with self.assertRaises(RuntimeError):
+            empty.get_domain_buffer(-1,0,0,1,1,1)
+        with self.assertRaises(RuntimeError):
+            empty.get_domain_buffer(0,0,0,9,1,1)
+        for kind, dtype in [('bit',np.uint8),('uint8',np.uint8),('uint32',np.uint32)]:
+            grid=self.mesh(array.array('f',VERTICES),array.array('I',INDICES),type=kind)
+            domain=np.asarray(grid.get_domain())
+            values=np.frombuffer(grid.get_domain_buffer(),dtype=dtype).reshape(domain.shape)
+            np.testing.assert_array_equal(domain,values)
+            self.assertEqual(np.count_nonzero(values),98)
+            # Owned export survives mutation and destruction of its grid.
+            retained=grid.get_domain_buffer()
+            del grid
+            self.assertEqual(np.count_nonzero(np.frombuffer(retained,dtype=dtype)),98)
+
     def test_bytes_bytearray_and_offset_memoryview(self):
         v=struct.pack("<24f",*VERTICES); i=struct.pack("<36I",*INDICES)
         for source in (v,bytearray(v),memoryview(b"!"+v)[1:]):
@@ -57,6 +85,48 @@ class BufferVoxelization(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'template'):
             voxec.run('voxelize_indexed',array.array('f',VERTICES),array.array('I',INDICES),
                       grid=template,VOXELSIZE=.125,CHUNKSIZE=4)
+
+    def test_indexed_hierarchical_traversal_in_memory(self):
+        # No OCCT/IFC dependency: use the exact indexed surface for both paths.
+        import numpy as np
+        vertices, indices = array.array('f',VERTICES), array.array('I',INDICES)
+        coarse = self.mesh(vertices,indices)
+        seed = voxec.run('constant_like',coarse,0)
+        alias = voxec.run('set',0.,0.,0.,input=seed)
+        alias.thisown = False  # set returns the input pointer; retain one owner.
+        with tempfile.TemporaryDirectory() as directory:
+            for mode in ('single_pass','two_pass'):
+                fine = voxec.run('hierarchical_traversal_indexed',coarse,vertices,indices,seed,
+                                 levels=2,execution_mode=mode)
+                summary = fine.chunk_summary()
+                size, cs = summary['voxel_size'], summary['chunk_size']
+                origin = np.array(summary['origin'])
+                domain = np.frombuffer(fine.get_chunk_domain_buffer(), dtype=np.uint8).reshape(summary['num_chunks'])
+                self.assertEqual(list(Path(directory).iterdir()), [])
+                self.assertAlmostEqual(size,.0625)
+                self.assertEqual(summary['occupied_voxels'],voxec.run('count',fine))
+                self.assertGreater(summary['zero_chunks'],0)
+                self.assertEqual(summary['allocated_chunks'],np.count_nonzero(domain))
+                self.assertEqual(summary['zero_chunks'],np.count_nonzero(domain == 2))
+                reference_barrier = voxec.run('voxelize_indexed',vertices,indices,
+                    VOXELSIZE=.0625,CHUNKSIZE=4,execution_mode=mode)
+                reference_seed = voxec.run('constant_like',reference_barrier,0)
+                alias = voxec.run('set',1.,1.,1.,input=reference_seed)
+                alias.thisown = False
+                reference = voxec.run('traverse',reference_barrier,reference_seed)
+                for c in np.argwhere(domain != 0):
+                    lo = c*cs
+                    block = np.frombuffer(fine.get_domain_buffer(*map(int,lo),*map(int,lo+cs)),dtype=np.uint8).reshape((cs,)*3)
+                    if not block.any():
+                        self.assertEqual(domain[tuple(c)],2)
+                    for local in np.ndindex((cs,)*3):
+                        world = origin+(c*cs+local+.5)*size
+                        ijk = np.floor(world/size).astype(int)
+                        self.assertEqual(bool(block[local]),bool(reference.get(*map(int,ijk))))
+        with self.assertRaisesRegex(RuntimeError,'factor'):
+            voxec.run('hierarchical_traversal_indexed',coarse,vertices,indices,seed,factor=1)
+        with self.assertRaisesRegex(RuntimeError,'Padding'):
+            voxec.run('voxelize_indexed',vertices,indices,padding=-1)
 
     def test_cached_triangle_range_buffers_and_validation(self):
         vertices,indices=array.array('f',VERTICES),array.array('I',INDICES)
