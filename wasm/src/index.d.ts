@@ -9,6 +9,8 @@ export class VoxelGrid {
   readonly disposed: boolean;
   info(): GridInfo;
   count(): number;
+  /** Global chunk coordinates (offset by info().gridOffset). Includes allocated zero chunks. */
+  hasChunk(x: number, y: number, z: number): boolean;
   /** Global voxel-grid coordinates, matching the Python wrapper. */
   get(x: number, y: number, z: number): boolean | number | number[] | null;
   dispose(): void;
@@ -19,12 +21,19 @@ export interface IndexedOptions {
   method?: 'surface' | 'volume'; vertex_type?: 'float32' | 'float64';
   index_type?: 'uint8' | 'uint16' | 'uint32' | 'int32';
   execution_mode?: 'single_pass' | 'two_pass'; backend?: 'cpu'; device?: 0; epsilon?: number;
+  padding?: number; grid?: VoxelGrid;
+}
+export interface HierarchicalTraversalOptions extends Pick<IndexedOptions,
+  'vertex_type' | 'index_type' | 'execution_mode' | 'backend' | 'device' | 'epsilon'> {
+  factor?: number; levels?: number;
 }
 export interface VoxelToolkit {
   readonly liveHandles: number;
   commands(): Record<string, {name: string; type: string; required: boolean}[]>;
   run(name: string, args?: Argument[], kwargs?: Record<string, Argument>): number | string | string[] | VoxelGrid | undefined;
   voxelizeIndexed(vertices: BufferInput, indices: BufferInput, options?: IndexedOptions): VoxelGrid;
+  hierarchicalTraversalIndexed(input: VoxelGrid, vertices: BufferInput, indices: BufferInput,
+    seed: VoxelGrid, options?: HierarchicalTraversalOptions): VoxelGrid;
   writeFile(path: string, input: BufferInput): void;
   readFile(path: string): Uint8Array;
   unlink(path: string): void;

@@ -5,6 +5,9 @@ build includes CPU indexed voxelization, storage and voxel traversal operations.
 It excludes OCCT, IfcOpenShell and CUDA. Shape-based commands (`voxelize`, `plane`,
 `halfspace`, `dump_surfaces`, `local_sweep`, `local_move`, and the surfaces-based
 `hierarchical_traversal` command) are not registered.
+**Indexed hierarchical exterior traversal is supported** through
+`hierarchical_traversal_indexed` and `toolkit.hierarchicalTraversalIndexed(...)`.
+It requires neither OCCT nor IfcOpenShell.
 There is no SWIG, Embind or generated TypeScript binding layer.
 
 ## Build and test
@@ -66,6 +69,42 @@ Pass `{ execution_mode: 'single_pass' }` for direct triangle rasterization, or
 `{ execution_mode: 'two_pass' }` for coarse allocation followed by detailed tests.
 Indexed input retains `two_pass` as its default. Both modes execute on CPU.
 
+## Indexed hierarchical traversal
+
+```js
+const coarse = toolkit.voxelizeIndexed(vertices, indices);
+const seed = toolkit.run('constant_like', [coarse, 0]);
+const p = coarse.info().origin.map(x => x + coarse.info().voxelSize / 2);
+const seedAlias = toolkit.run('set', p, { input: seed }); // Padded exterior corner.
+let fine;
+try {
+  fine = toolkit.hierarchicalTraversalIndexed(coarse, vertices, indices, seed,
+    { factor: 2, levels: 3, execution_mode: 'two_pass' });
+  console.log(fine.info()); // One eighth of the coarse voxel width.
+} finally {
+  fine?.dispose(); seedAlias.dispose(); seed.dispose(); coarse.dispose();
+}
+```
+
+Use the same packed triangle buffers for coarse voxelization and refinement.
+The input is a surface barrier, and seeds must lie in empty known exterior cells.
+`levels: 0` returns coarse exterior traversal. Defaults are `factor: 2`,
+`levels: 1`, `execution_mode: 'two_pass'`, CPU, and zero epsilon. The generic form
+is `toolkit.run('hierarchical_traversal_indexed', [coarse, vertices, indices, seed], options)`.
+
+The returned grid is only the finest refined-domain exterior mask. One means
+reachable exterior; zero within its domain means unreached, including barriers.
+`fine.hasChunk(cx, cy, cz)` reports allocation at **global chunk coordinates**;
+these run from `info().gridOffset` up to that offset plus `extents / chunkSize`.
+It includes allocated constant-zero chunks. A false result identifies an
+unrefined chunk, whose classification must be obtained from an earlier level.
+`get()` alone cannot distinguish an allocated zero from an unallocated chunk.
+This refined-domain interpretation applies when `levels > 0`; a depth-zero
+traversal classifies the whole coarse input grid, even where its mask has null chunks.
+Keep separately computed depth results if a complete multilevel view is needed;
+the command does not return its internal history. See
+[adaptive traversal semantics](../README.md#hierarchical_traversal).
+
 ## Other commands and object lifetime
 
 `toolkit.commands()` returns command argument metadata, and
@@ -86,3 +125,5 @@ Web Worker to keep a browser UI responsive. There is no GPU selection or dynamic
 plugin loading in this distribution. Vitest loads the actual compiled module;
 it checks voxel results, command composition, input views, errors, virtual files,
 handle aliases, repeated disposal and the absence of OCCT and IFC commands.
+It also checks indexed hierarchical refinement against uniform traversal in
+both CPU modes, allocated-zero domain visibility, and refinement error cleanup.

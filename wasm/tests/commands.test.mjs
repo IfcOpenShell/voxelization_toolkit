@@ -14,7 +14,7 @@ afterEach(()=>{ for(const value of owned) value.dispose(); owned=[]; expect(tool
 describe('compiled WASM command registry',()=>{
   it('contains voxel commands and excludes IFC support',()=>{
     const names=Object.keys(toolkit.commands());
-    for(const name of ['voxelize_indexed','copy','union','count','traverse','normal_estimate','free']) expect(names).toContain(name);
+    for(const name of ['voxelize_indexed','hierarchical_traversal_indexed','copy','union','count','traverse','normal_estimate','free']) expect(names).toContain(name);
     for(const name of ['parse','create_geometry','export_ifc','filter_properties','voxelize','plane','halfspace','dump_surfaces','local_move','local_sweep','hierarchical_traversal']) expect(names).not.toContain(name);
     expect(toolkit.commands().voxelize_indexed[0]).toEqual({name:'vertices',type:'buffer',required:true});
   });
@@ -32,6 +32,61 @@ describe('compiled WASM command registry',()=>{
     const indices=new Uint16Array(faces.length+4); indices.fill(65535); indices.set(faces,2);
     const grid=keep(toolkit.run('voxelize_indexed',[backing.subarray(3,-3),indices.subarray(2,-2)]));
     expect(grid.count()).toBe(98);
+  });
+  it('refines indexed exterior traversal in both CPU modes and preserves zero domains',()=>{
+    for(const execution_mode of ['single_pass','two_pass']) {
+      const vertices=new Float32Array(points), indices=new Uint32Array(faces);
+      const coarse=cube({execution_mode});
+      const seed=keep(toolkit.run('constant_like',[coarse,0]));
+      keep(toolkit.run('set',[0,0,0],{input:seed}));
+      const fine=keep(toolkit.hierarchicalTraversalIndexed(coarse,vertices,indices,seed,
+        {factor:2,levels:2,execution_mode}));
+      expect(fine.info().voxelSize).toBe(.0625);
+      expect(fine.info().origin).toEqual(coarse.info().origin);
+      expect(fine.info().extents).toEqual(coarse.info().extents.map(n=>n*4));
+      expect(fine.hasChunk(0,0,0)).toBe(false); // Unrefined exterior is outside this domain.
+      expect(fine.hasChunk(-2147483648,2147483647,0)).toBe(false);
+      const barrier=keep(toolkit.voxelizeIndexed(vertices,indices,{grid:fine,VOXELSIZE:.0625,execution_mode}));
+      const refSeed=keep(toolkit.run('constant_like',[barrier,0]));
+      keep(toolkit.run('set',[0,0,0],{input:refSeed}));
+      const reference=keep(toolkit.run('traverse',[barrier,refSeed]));
+      let checked=0,zeroChunks=0;
+      // All possible refined chunks for this known cube are within these bounds.
+      const width=fine.info().chunkSize*fine.info().voxelSize;
+      const first=Math.floor(1.2/width),last=Math.ceil(4.2/width);
+      for(let cx=first;cx<=last;++cx) for(let cy=first;cy<=last;++cy) for(let cz=first;cz<=last;++cz) {
+        if(!fine.hasChunk(cx,cy,cz)) continue;
+        let reached=0;
+        for(let x=0;x<4;++x) for(let y=0;y<4;++y) for(let z=0;z<4;++z) {
+          const p=[cx*4+x,cy*4+y,cz*4+z];
+          const value=fine.get(...p);
+          expect(value).toBe(reference.get(...p));
+          reached+=value?1:0; checked++;
+        }
+        if(!reached) zeroChunks++;
+      }
+      expect(checked).toBeGreaterThan(0);
+      expect(zeroChunks).toBeGreaterThan(0);
+      expect(coarse.count()).toBe(98);
+      expect(seed.count()).toBe(1);
+    }
+  });
+  it('validates indexed refinement and cleans temporary buffers after failures',()=>{
+    const vertices=new Float64Array(points),indices=new Uint16Array(faces);
+    const coarse=cube(),seed=keep(toolkit.run('constant_like',[coarse,0]));
+    keep(toolkit.run('set',[0,0,0],{input:seed}));
+    const before=toolkit.liveHandles;
+    for(const options of [{factor:1},{levels:-1},{epsilon:-1}]) {
+      expect(()=>toolkit.hierarchicalTraversalIndexed(coarse,vertices,indices,seed,options)).toThrow();
+      expect(toolkit.liveHandles).toBe(before);
+    }
+    expect(()=>toolkit.hierarchicalTraversalIndexed(coarse,vertices,indices,seed,{backend:'cuda'})).toThrow(/unavailable/);
+    expect(toolkit.liveHandles).toBe(before);
+    const zero=keep(toolkit.hierarchicalTraversalIndexed(coarse,vertices,indices,seed,{levels:0}));
+    const ordinary=keep(toolkit.run('traverse',[coarse,seed]));
+    expect(zero.count()).toBe(ordinary.count());
+    zero.dispose();
+    expect(()=>zero.hasChunk(0,0,0)).toThrow(/disposed/);
   });
   it('accepts byte buffers and retains results after input mutation',()=>{
     const vertices=new Float32Array(points), indices=new Uint32Array(faces);

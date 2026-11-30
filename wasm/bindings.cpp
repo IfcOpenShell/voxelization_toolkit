@@ -184,6 +184,14 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_grid_info(uint32_t id) {
             {"gridOffset",{offset.get(0),offset.get(1),offset.get(2)}}};
     });
 }
+EMSCRIPTEN_KEEPALIVE const char* voxec_grid_has_chunk(uint32_t id,int x,int y,int z) {
+    return protect([&]() -> json {
+        auto& value=grid(id);
+        const auto position=make_vec<int64_t>(x,y,z)-value.grid_offset().as<int64_t>();
+        if(!(position>=0).all() || !(position.as<size_t>()<value.num_chunks()).all()) return false;
+        return value.get_chunk(position.as<size_t>())!=nullptr;
+    });
+}
 EMSCRIPTEN_KEEPALIVE const char* voxec_grid_get(uint32_t id,int x,int y,int z) {
     return protect([&]() -> json {
         auto& value=grid(id);

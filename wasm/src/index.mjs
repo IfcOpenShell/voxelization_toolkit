@@ -25,6 +25,13 @@ export class VoxelGrid extends WasmValue {
     return value.owner.json(value.owner.module._voxec_grid_info(id));
   }
   count() { const value = states.get(this); return value.owner.run('count', [this]); }
+  /** Global chunk coordinates; allocated zero chunks are present. */
+  hasChunk(x, y, z) {
+    if (![x, y, z].every(n => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647))
+      throw new RangeError('Chunk coordinates must be 32-bit integers');
+    const value = states.get(this); const { id } = state(this, value.owner);
+    return value.owner.json(value.owner.module._voxec_grid_has_chunk(id, x, y, z));
+  }
   get(x, y, z) {
     if (![x, y, z].every(n => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647))
       throw new RangeError('Voxel coordinates must be 32-bit integers');
@@ -117,6 +124,9 @@ class Toolkit {
   }
   voxelizeIndexed(vertices, indices, options = {}) {
     return this.run('voxelize_indexed', [vertices, indices], options);
+  }
+  hierarchicalTraversalIndexed(input, vertices, indices, seed, options = {}) {
+    return this.run('hierarchical_traversal_indexed', [input, vertices, indices, seed], options);
   }
   writeFile(path, input) {
     const view = bufferView(input);
