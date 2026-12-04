@@ -52,6 +52,31 @@ TEST(IndexedGeometry, TypedFormatsVolumeAndRegistry) {
     auto result=voxelize_indexed_geometry(v,i,options);
     EXPECT_EQ(result->count(),125);
 }
+TEST(IndexedGeometry, CallerRangesControlIndependentVolumeFills) {
+    const auto v=buffer(vertices),i=buffer(indices);
+    const auto faces=buffer(std::vector<uint32_t>{0,2,2,2,4,2,6,2,8,2,10,2},buffer_scalar::uint32);
+    for(const auto& mode:{"single_pass","two_pass"}) for(const auto& type:{"bit","uint8","uint32","normal_curvature"}) {
+        indexed_voxelization_options o; o.voxel_size=.25;o.chunk_size=4;o.padding=4;
+        o.execution=select_voxelizer(mode);o.type=type;o.method="volume";
+        EXPECT_EQ(voxelize_indexed_geometry(v,i,o)->count(),125);
+        // Six independently filled open faces must not jointly fill the box.
+        o.ranges=faces;
+        EXPECT_EQ(voxelize_indexed_geometry(v,i,o)->count(),98);
+        o.method="surface";
+        EXPECT_EQ(voxelize_indexed_geometry(v,i,o)->count(),98);
+        o.method="volume";o.ranges=buffer(std::vector<uint32_t>{0,12});
+        EXPECT_EQ(voxelize_indexed_geometry(v,i,o)->count(),125);
+        o.ranges=buffer(std::vector<uint32_t>{0,11});
+        EXPECT_THROW(voxelize_indexed_geometry(v,i,o),std::invalid_argument);
+    }
+    auto vs=vertices;for(float x:vertices) vs.push_back(x+4.f);
+    auto is=indices;for(auto x:indices) is.push_back(x+8);
+    indexed_voxelization_options o;o.voxel_size=.25;o.chunk_size=4;o.padding=4;o.method="volume";
+    o.ranges=buffer(std::vector<uint32_t>{0,12,12,12});
+    EXPECT_EQ(voxelize_indexed_geometry(buffer(vs),buffer(is),o)->count(),250);
+    o.ranges=buffer(std::vector<uint32_t>{});
+    EXPECT_EQ(voxelize_indexed_geometry({}, {}, o)->count(),0);
+}
 TEST(IndexedGeometry, RejectsMalformedAndUnsupportedInputs) {
     auto v=buffer(vertices), i=buffer(indices);
     EXPECT_THROW(decode_indexed_geometry(binary_buffer(vertices.data(),5),i),std::invalid_argument);

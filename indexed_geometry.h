@@ -5,6 +5,7 @@
 #include "voxelizer_options.h"
 #include "buffer_view.h"
 #include <memory>
+#include <optional>
 #include <string>
 #include <algorithm>
 #include <utility>
@@ -114,6 +115,8 @@ struct indexed_voxelization_options {
     std::string type = "bit";
     std::string method = "surface";
     std::string vertex_type, index_type;
+    // Caller-defined complete partition; each group is filled independently in volume mode.
+    std::optional<binary_buffer> ranges;
     double epsilon = 0.;
     // Optional bounds template; only its grid geometry is used, never its values.
     const chunked_voxel_storage* grid = nullptr;

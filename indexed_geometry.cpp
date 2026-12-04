@@ -173,6 +173,8 @@ std::unique_ptr<chunked_voxel_storage> voxelize_indexed_geometry(const binary_bu
     if(options.grid && (options.grid->voxel_size() != options.voxel_size || options.grid->chunk_size() != options.chunk_size))
         throw std::invalid_argument("Indexed bounds template must match voxel and chunk size");
     const auto triangles=decode_indexed_geometry(vertices,indices,options.vertex_type,options.index_type);
+    const auto ranges=options.ranges ? decode_indexed_ranges(*options.ranges,triangles)
+        : arena_vector<indexed_triangle_range>{};
     std::array<double,3> lower{}, upper{};
     if(!triangles.empty()) {
         lower={triangles[0][0],triangles[0][1],triangles[0][2]}; upper=lower;
@@ -204,15 +206,33 @@ std::unique_ptr<chunked_voxel_storage> voxelize_indexed_geometry(const binary_bu
         ? std::unique_ptr<chunked_voxel_storage>(options.grid->empty_copy_as(&desc))
         : std::make_unique<chunked_voxel_storage>(lower[0],lower[1],lower[2],options.voxel_size,
             dimensions[0],dimensions[1],dimensions[2],options.chunk_size,desc);
-    if(options.execution.execution_mode == voxelizer_execution_mode::single_pass) {
-        if(options.execution.backend != voxelizer_backend::cpu || options.execution.device != 0)
-            throw std::invalid_argument("single_pass requires CPU execution and device 0");
-        rasterize_single_pass(triangles,*result,options.epsilon);
-    } else triangle_voxelizer(options.execution).Convert(triangles,*result,options.epsilon);
-    if(options.method == "volume" && result->count()) {
-        std::unique_ptr<chunked_voxel_storage> filled(traversal_voxel_filler_inverse_with_input()(result.get()));
-        if(result->value_bits() == 1) result=std::move(filled);
-        else for(auto position:*filled) if(!result->Get(position)) result->Set(position);
+    auto rasterize = [&](buffer_view<const voxel_triangle> source,chunked_voxel_storage& target) {
+        if(options.execution.execution_mode == voxelizer_execution_mode::single_pass) {
+            if(options.execution.backend != voxelizer_backend::cpu || options.execution.device != 0)
+                throw std::invalid_argument("single_pass requires CPU execution and device 0");
+            rasterize_single_pass(source,target,options.epsilon);
+        } else triangle_voxelizer(options.execution).Convert(source,target,options.epsilon);
+    };
+    if(options.method == "volume" && options.ranges) {
+        // Preserve typed surface values; fill groups in bit scratch grids, then
+        // union occupancy. Group boundaries come exclusively from the caller.
+        if(result->value_bits()!=1) rasterize(triangles,*result);
+        const voxel_desc_t bit=bit_t{};
+        for(const auto& range:ranges) {
+            std::unique_ptr<chunked_voxel_storage> surface(result->empty_copy_as(&bit));
+            rasterize({triangles.data()+range.first(),range.count()},*surface);
+            if(!surface->count()) continue;
+            std::unique_ptr<chunked_voxel_storage> filled(
+                traversal_voxel_filler_inverse_with_input()(surface.get()));
+            for(auto position:*filled) if(!result->Get(position)) result->Set(position);
+        }
+    } else {
+        rasterize(triangles,*result);
+        if(options.method == "volume" && result->count()) {
+            std::unique_ptr<chunked_voxel_storage> filled(traversal_voxel_filler_inverse_with_input()(result.get()));
+            if(result->value_bits() == 1) result=std::move(filled);
+            else for(auto position:*filled) if(!result->Get(position)) result->Set(position);
+        }
     }
     return result;
 }

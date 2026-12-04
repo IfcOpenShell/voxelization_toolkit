@@ -713,7 +713,7 @@ public:
             {false,"type","string"}, {false,"method","string"},
             {false,"vertex_type","string"}, {false,"index_type","string"},
             {false,"backend","string"}, {false,"device","integer"}, {false,"epsilon","real"},
-            {false,"execution_mode","string"}, {false,"padding","integer"}, {false,"grid","voxels"}};
+            {false,"execution_mode","string"}, {false,"padding","integer"}, {false,"grid","voxels"}, {false,"ranges","buffer"}};
         return names;
     }
     symbol_value invoke(const scope_map& scope) const {
@@ -726,6 +726,7 @@ public:
         if(padding < 0) throw std::invalid_argument("Padding must be non-negative");
         options.padding=size_t(padding);
         if(scope.has("grid")) options.grid=scope.get_value<Storage*>("grid");
+        if(scope.has("ranges")) options.ranges=scope.get_value<binary_buffer>("ranges");
         options.type=scope.get_value_or<std::string>("type","bit");
         options.method=scope.get_value_or<std::string>("method","surface");
         options.vertex_type=scope.get_value_or<std::string>("vertex_type","");
