@@ -771,8 +771,10 @@ also accepts `execution_mode="single_pass"`, and requires no geometry SDK.
 Optional `grid` fixes origin, bounds and chunk layout (sizes must match); geometry
 outside it is clipped. Otherwise nonnegative `padding` expands bounds in voxels.
 
-For `hierarchical_traversal_indexed`, optional `ranges` contains little-endian UInt32 `(first_triangle, triangle_count)` pairs
+Optional `ranges` contains little-endian UInt32 `(first_triangle, triangle_count)` pairs
 covering all triangles in order, without gaps, overlap or empty groups.
+Surface mode combines all triangles; volume mode fills each range independently
+and unions the results. Without ranges, volume mode fills the combined mesh.
 
 Python accepts contiguous buffer objects, including NumPy arrays; NumPy is optional.
 

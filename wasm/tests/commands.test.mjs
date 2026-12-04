@@ -33,6 +33,17 @@ describe('compiled WASM command registry',()=>{
     const grid=keep(toolkit.run('voxelize_indexed',[backing.subarray(3,-3),indices.subarray(2,-2)]));
     expect(grid.count()).toBe(98);
   });
+  it('accepts caller-defined ranges for independent volume fills',()=>{
+    const ranges=new Uint32Array([0,2,2,2,4,2,6,2,8,2,10,2]);
+    for(const execution_mode of ['single_pass','two_pass']) {
+      expect(cube({method:'volume',execution_mode}).count()).toBe(125);
+      expect(cube({method:'volume',ranges,execution_mode}).count()).toBe(98);
+      expect(cube({ranges,execution_mode}).count()).toBe(98);
+    }
+    const before=toolkit.liveHandles;
+    expect(()=>cube({ranges:new Uint32Array([0,11])})).toThrow(/partition|cover/);
+    expect(toolkit.liveHandles).toBe(before);
+  });
   it('refines indexed exterior traversal in both CPU modes and preserves zero domains',()=>{
     for(const execution_mode of ['single_pass','two_pass']) {
       const vertices=new Float32Array(points), indices=new Uint32Array(faces);

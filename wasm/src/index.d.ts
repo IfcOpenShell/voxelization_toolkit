@@ -22,6 +22,8 @@ export interface IndexedOptions {
   index_type?: 'uint8' | 'uint16' | 'uint32' | 'int32';
   execution_mode?: 'single_pass' | 'two_pass'; backend?: 'cpu'; device?: 0; epsilon?: number;
   padding?: number; grid?: VoxelGrid;
+  /** Complete uint32 triangle partition; volume fills each range independently. */
+  ranges?: BufferInput;
 }
 export interface HierarchicalTraversalOptions extends Pick<IndexedOptions,
   'vertex_type' | 'index_type' | 'execution_mode' | 'backend' | 'device' | 'epsilon'> {

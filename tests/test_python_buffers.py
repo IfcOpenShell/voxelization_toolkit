@@ -33,6 +33,19 @@ class BufferVoxelization(unittest.TestCase):
     def mesh(self, vertices, indices, **options):
         return voxec.run("voxelize_indexed",vertices,indices,VOXELSIZE=.25,CHUNKSIZE=4,**options)
 
+    def test_caller_supplied_fill_ranges(self):
+        vertices=array.array('f',VERTICES);indices=array.array('I',INDICES)
+        ranges=array.array('I',[x for first in range(0,12,2) for x in (first,2)])
+        for mode in ('single_pass','two_pass'):
+            self.assertEqual(voxec.run('count',self.mesh(vertices,indices,method='volume',execution_mode=mode)),125)
+            result=self.mesh(vertices,indices,ranges=ranges,method='volume',execution_mode=mode)
+            self.assertEqual(voxec.run('count',result),98)
+            self.assertEqual(voxec.run('count',self.mesh(vertices,indices,ranges=ranges)),98)
+        with self.assertRaisesRegex(RuntimeError,'partition|cover'):
+            self.mesh(vertices,indices,ranges=array.array('I',[0,11]))
+        with self.assertRaisesRegex(RuntimeError,'uint32'):
+            self.mesh(vertices,indices,ranges=array.array('H',[0,12]))
+
     def test_domain_exports(self):
         import numpy as np
         empty=voxec.chunked_voxel_storage(-4.,-8.,-12.,1.,8,8,8,4)
