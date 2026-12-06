@@ -122,12 +122,6 @@ class Toolkit {
       for (const id of temporaries) this.module._voxec_release(id);
     }
   }
-  voxelizeIndexed(vertices, indices, options = {}) {
-    return this.run('voxelize_indexed', [vertices, indices], options);
-  }
-  hierarchicalTraversalIndexed(input, vertices, indices, seed, options = {}) {
-    return this.run('hierarchical_traversal_indexed', [input, vertices, indices, seed], options);
-  }
   writeFile(path, input) {
     const view = bufferView(input);
     if (!view) throw new TypeError('writeFile expects a buffer');

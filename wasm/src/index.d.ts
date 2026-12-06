@@ -35,9 +35,6 @@ export interface VoxelToolkit {
   readonly liveHandles: number;
   commands(): Record<string, {name: string; type: string; required: boolean}[]>;
   run(name: string, args?: Argument[], kwargs?: Record<string, Argument>): number | string | string[] | VoxelGrid | undefined;
-  voxelizeIndexed(vertices: BufferInput, indices: BufferInput, options?: IndexedOptions): VoxelGrid;
-  hierarchicalTraversalIndexed(input: VoxelGrid, vertices: BufferInput, indices: BufferInput,
-    seed: VoxelGrid, options?: HierarchicalTraversalOptions): VoxelGrid;
   writeFile(path: string, input: BufferInput): void;
   readFile(path: string): Uint8Array;
   unlink(path: string): void;

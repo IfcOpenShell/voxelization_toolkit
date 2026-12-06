@@ -7,7 +7,7 @@ const faces=[0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3
 let toolkit;
 let owned=[];
 function keep(value) { if(value instanceof VoxelGrid) owned.push(value); return value; }
-function cube(options={}) { return keep(toolkit.voxelizeIndexed(new Float32Array(points),new Uint32Array(faces),options)); }
+function cube(options={}) { return keep(toolkit.run('voxelize_indexed', [new Float32Array(points), new Uint32Array(faces)], options)); }
 beforeAll(async()=>{ toolkit=await createVoxelToolkit({voxelSize:.25,chunkSize:4}); });
 afterEach(()=>{ for(const value of owned) value.dispose(); owned=[]; expect(toolkit.liveHandles).toBe(0); });
 
@@ -50,14 +50,13 @@ describe('compiled WASM command registry',()=>{
       const coarse=cube({execution_mode});
       const seed=keep(toolkit.run('constant_like',[coarse,0]));
       keep(toolkit.run('set',[0,0,0],{input:seed}));
-      const fine=keep(toolkit.hierarchicalTraversalIndexed(coarse,vertices,indices,seed,
-        {factor:2,levels:2,execution_mode}));
+      const fine=keep(toolkit.run('hierarchical_traversal_indexed', [coarse, vertices, indices, seed], {factor:2,levels:2,execution_mode}));
       expect(fine.info().voxelSize).toBe(.0625);
       expect(fine.info().origin).toEqual(coarse.info().origin);
       expect(fine.info().extents).toEqual(coarse.info().extents.map(n=>n*4));
       expect(fine.hasChunk(0,0,0)).toBe(false); // Unrefined exterior is outside this domain.
       expect(fine.hasChunk(-2147483648,2147483647,0)).toBe(false);
-      const barrier=keep(toolkit.voxelizeIndexed(vertices,indices,{grid:fine,VOXELSIZE:.0625,execution_mode}));
+      const barrier=keep(toolkit.run('voxelize_indexed', [vertices, indices], {grid:fine,VOXELSIZE:.0625,execution_mode}));
       const refSeed=keep(toolkit.run('constant_like',[barrier,0]));
       keep(toolkit.run('set',[0,0,0],{input:refSeed}));
       const reference=keep(toolkit.run('traverse',[barrier,refSeed]));
@@ -88,12 +87,12 @@ describe('compiled WASM command registry',()=>{
     keep(toolkit.run('set',[0,0,0],{input:seed}));
     const before=toolkit.liveHandles;
     for(const options of [{factor:1},{levels:-1},{epsilon:-1}]) {
-      expect(()=>toolkit.hierarchicalTraversalIndexed(coarse,vertices,indices,seed,options)).toThrow();
+      expect(()=>toolkit.run('hierarchical_traversal_indexed', [coarse, vertices, indices, seed], options)).toThrow();
       expect(toolkit.liveHandles).toBe(before);
     }
-    expect(()=>toolkit.hierarchicalTraversalIndexed(coarse,vertices,indices,seed,{backend:'cuda'})).toThrow(/unavailable/);
+    expect(()=>toolkit.run('hierarchical_traversal_indexed', [coarse, vertices, indices, seed], {backend:'cuda'})).toThrow(/unavailable/);
     expect(toolkit.liveHandles).toBe(before);
-    const zero=keep(toolkit.hierarchicalTraversalIndexed(coarse,vertices,indices,seed,{levels:0}));
+    const zero=keep(toolkit.run('hierarchical_traversal_indexed', [coarse, vertices, indices, seed], {levels:0}));
     const ordinary=keep(toolkit.run('traverse',[coarse,seed]));
     expect(zero.count()).toBe(ordinary.count());
     zero.dispose();
@@ -109,13 +108,13 @@ describe('compiled WASM command registry',()=>{
     // Repeat the same geometry so a per-triangle range partition spans three
     // 64-bit words, including rejected interior ranges across bit 63/64.
     const indices=new Uint32Array(Array.from({length:7},()=>elementFaces).flat());
-    const coarse=keep(toolkit.voxelizeIndexed(vertices,indices));
+    const coarse=keep(toolkit.run('voxelize_indexed', [vertices, indices]));
     const seed=keep(toolkit.run('constant_like',[coarse,0]));
     keep(toolkit.run('set',[0,0,0],{input:seed}));
     for(const execution_mode of ['single_pass','two_pass']) {
-      const original=keep(toolkit.hierarchicalTraversalIndexed(coarse,vertices,indices,seed,{levels:2,execution_mode}));
+      const original=keep(toolkit.run('hierarchical_traversal_indexed', [coarse, vertices, indices, seed], {levels:2,execution_mode}));
       const ranges=new Uint32Array(Array.from({length:indices.length/3},(_,i)=>[i,1]).flat());
-      const filtered=keep(toolkit.hierarchicalTraversalIndexed(coarse,vertices,indices,seed,{levels:2,execution_mode,ranges}));
+      const filtered=keep(toolkit.run('hierarchical_traversal_indexed', [coarse, vertices, indices, seed], {levels:2,execution_mode,ranges}));
       expect(filtered.info()).toEqual(original.info());
       expect(filtered.hasChunk(16,16,16)).toBe(false);
       ranges.fill(999);
@@ -123,13 +122,13 @@ describe('compiled WASM command registry',()=>{
     }
     for(const ranges of [new Uint32Array([0]),new Uint32Array([0,6]),new Uint32Array([1,11]),new Float32Array([0,12])]) {
       const before=toolkit.liveHandles;
-      expect(()=>toolkit.hierarchicalTraversalIndexed(coarse,vertices,indices,seed,{ranges})).toThrow(/range/);
+      expect(()=>toolkit.run('hierarchical_traversal_indexed', [coarse, vertices, indices, seed], {ranges})).toThrow(/range/);
       expect(toolkit.liveHandles).toBe(before);
     }
   });
   it('accepts byte buffers and retains results after input mutation',()=>{
     const vertices=new Float32Array(points), indices=new Uint32Array(faces);
-    const grid=keep(toolkit.voxelizeIndexed(new DataView(vertices.buffer),indices.buffer));
+    const grid=keep(toolkit.run('voxelize_indexed', [new DataView(vertices.buffer), indices.buffer]));
     vertices.fill(Number.NaN); indices.fill(9999);
     expect(grid.count()).toBe(98);
   });
@@ -160,11 +159,11 @@ describe('compiled WASM command registry',()=>{
   });
   it('propagates errors and releases temporary buffers on failure',()=>{
     const vertices=new Float32Array(points), indices=new Uint32Array(faces); indices[0]=100;
-    expect(()=>toolkit.voxelizeIndexed(vertices,indices)).toThrow(/outside/);
-    expect(()=>toolkit.voxelizeIndexed(new Uint8Array(5),new Uint32Array(faces))).toThrow(/XYZ/);
-    expect(()=>toolkit.voxelizeIndexed(new Float32Array(points),new Int32Array([-1,0,1]))).toThrow(/outside/);
-    expect(()=>toolkit.voxelizeIndexed(new Float32Array(points),new Uint32Array(faces),{backend:'cuda'})).toThrow(/unavailable/);
-    expect(()=>toolkit.voxelizeIndexed(new Float32Array(points),new Uint32Array(faces),{VOXELSIZE:1e-8})).toThrow(/address space/);
+    expect(()=>toolkit.run('voxelize_indexed', [vertices, indices])).toThrow(/outside/);
+    expect(()=>toolkit.run('voxelize_indexed', [new Uint8Array(5), new Uint32Array(faces)])).toThrow(/XYZ/);
+    expect(()=>toolkit.run('voxelize_indexed', [new Float32Array(points), new Int32Array([-1,0,1])])).toThrow(/outside/);
+    expect(()=>toolkit.run('voxelize_indexed', [new Float32Array(points), new Uint32Array(faces)], {backend:'cuda'})).toThrow(/unavailable/);
+    expect(()=>toolkit.run('voxelize_indexed', [new Float32Array(points), new Uint32Array(faces)], {VOXELSIZE:1e-8})).toThrow(/address space/);
     expect(()=>toolkit.run('does_not_exist')).toThrow(/No operation/);
     expect(()=>toolkit.run('voxelize_indexed',[vertices])).toThrow(/Missing required/);
     expect(()=>toolkit.run('count',[1,2])).toThrow(/Too many/);
@@ -173,8 +172,8 @@ describe('compiled WASM command registry',()=>{
   });
   it('rejects nonfinite coordinates, invalid types and disposed inputs',()=>{
     const vertices=new Float32Array(points); vertices[0]=Infinity;
-    expect(()=>toolkit.voxelizeIndexed(vertices,new Uint32Array(faces))).toThrow(/finite/);
-    expect(()=>toolkit.voxelizeIndexed(new Int16Array(points),new Uint32Array(faces))).toThrow(/Unsupported typed/);
+    expect(()=>toolkit.run('voxelize_indexed', [vertices, new Uint32Array(faces)])).toThrow(/finite/);
+    expect(()=>toolkit.run('voxelize_indexed', [new Int16Array(points), new Uint32Array(faces)])).toThrow(/Unsupported typed/);
     const grid=cube(); grid.dispose(); grid.dispose();
     expect(()=>toolkit.run('copy',[grid])).toThrow(/disposed/);
   });

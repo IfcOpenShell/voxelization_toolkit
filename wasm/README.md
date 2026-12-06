@@ -6,7 +6,7 @@ It excludes OCCT, IfcOpenShell and CUDA. Shape-based commands (`voxelize`, `plan
 `halfspace`, `dump_surfaces`, `local_sweep`, `local_move`, and the surfaces-based
 `hierarchical_traversal` command) are not registered.
 **Indexed hierarchical exterior traversal is supported** through
-`hierarchical_traversal_indexed` and `toolkit.hierarchicalTraversalIndexed(...)`.
+`toolkit.run("hierarchical_traversal_indexed", [coarse, vertices, indices, seed], options)`.
 It requires neither OCCT nor IfcOpenShell.
 There is no SWIG, Embind or generated TypeScript binding layer.
 
@@ -49,7 +49,7 @@ import { createVoxelToolkit } from 'voxec-wasm';
 const toolkit = await createVoxelToolkit({ voxelSize: 0.1, chunkSize: 16 });
 const vertices = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
 const indices = new Uint32Array([0, 1, 2]);
-const grid = toolkit.voxelizeIndexed(vertices, indices);
+const grid = toolkit.run("voxelize_indexed", [vertices, indices]);
 try {
   console.log(grid.count(), grid.info());
   const copy = toolkit.run('copy', [grid]);
@@ -72,13 +72,13 @@ Indexed input retains `two_pass` as its default. Both modes execute on CPU.
 ## Indexed hierarchical traversal
 
 ```js
-const coarse = toolkit.voxelizeIndexed(vertices, indices);
+const coarse = toolkit.run("voxelize_indexed", [vertices, indices]);
 const seed = toolkit.run('constant_like', [coarse, 0]);
 const p = coarse.info().origin.map(x => x + coarse.info().voxelSize / 2);
 const seedAlias = toolkit.run('set', p, { input: seed }); // Padded exterior corner.
 let fine;
 try {
-  fine = toolkit.hierarchicalTraversalIndexed(coarse, vertices, indices, seed,
+  fine = toolkit.run("hierarchical_traversal_indexed", [coarse, vertices, indices, seed],
     { factor: 2, levels: 3, execution_mode: 'two_pass' });
   console.log(fine.info()); // One eighth of the coarse voxel width.
 } finally {
