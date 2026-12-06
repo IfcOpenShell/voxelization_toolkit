@@ -132,7 +132,7 @@ class Toolkit {
 }
 
 /** Each instance owns a separate WASM module and handle table. Calls are synchronous. */
-export async function createVoxelToolkit({ voxelSize = .05, chunkSize = 16, ...moduleOptions } = {}) {
+export async function initVoxelization({ voxelSize = .05, chunkSize = 16, ...moduleOptions } = {}) {
   if (!Number.isFinite(voxelSize) || voxelSize <= 0 || !Number.isInteger(chunkSize) || chunkSize <= 0 || chunkSize > 2147483647)
     throw new RangeError('Invalid default voxel size or chunk size');
   const { default: factory } = await import('../dist/voxec_wasm.mjs');

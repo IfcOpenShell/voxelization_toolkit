@@ -1,5 +1,5 @@
 import { beforeAll, afterEach, describe, expect, it } from 'vitest';
-import { createVoxelToolkit, VoxelGrid } from '../src/index.mjs';
+import { initVoxelization, VoxelGrid } from '../src/index.mjs';
 
 const points=[2.2,2.2,2.2, 3.2,2.2,2.2, 3.2,3.2,2.2, 2.2,3.2,2.2,
   2.2,2.2,3.2, 3.2,2.2,3.2, 3.2,3.2,3.2, 2.2,3.2,3.2];
@@ -8,7 +8,7 @@ let toolkit;
 let owned=[];
 function keep(value) { if(value instanceof VoxelGrid) owned.push(value); return value; }
 function cube(options={}) { return keep(toolkit.run('voxelize_indexed', [new Float32Array(points), new Uint32Array(faces)], options)); }
-beforeAll(async()=>{ toolkit=await createVoxelToolkit({voxelSize:.25,chunkSize:4}); });
+beforeAll(async()=>{ toolkit=await initVoxelization({voxelSize:.25,chunkSize:4}); });
 afterEach(()=>{ for(const value of owned) value.dispose(); owned=[]; expect(toolkit.liveHandles).toBe(0); });
 
 describe('compiled WASM command registry',()=>{
@@ -178,7 +178,7 @@ describe('compiled WASM command registry',()=>{
     expect(()=>toolkit.run('copy',[grid])).toThrow(/disposed/);
   });
   it('keeps independent module instances and rejects foreign handles',async()=>{
-    const other=await createVoxelToolkit({voxelSize:.25,chunkSize:4});
+    const other=await initVoxelization({voxelSize:.25,chunkSize:4});
     const grid=cube(); expect(()=>other.run('count',[grid])).toThrow(/different WASM/);
     expect(other.liveHandles).toBe(0);
   });

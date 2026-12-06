@@ -1,6 +1,8 @@
 name: Native WASM commands
 on:
   workflow_dispatch:
+  release:
+    types: [published]
   pull_request:
     paths:
       - '**.cpp'
@@ -16,7 +18,11 @@ permissions:
   contents: read
 jobs:
   wasm:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -27,6 +33,15 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: wasm/package-lock.json
+      - name: Validate release version
+        if: github.event_name == 'release'
+        working-directory: wasm
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          node --input-type=module -e 'import fs from "node:fs"; const p = JSON.parse(fs.readFileSync("package.json")); if (process.env.RELEASE_TAG !== `v${p.version}`) throw new Error("Release tag must match wasm/package.json version");'
+      - name: Install npm with trusted publishing support
+        run: npm install --global npm@11.19.0
       - name: Read pinned Emscripten version
         id: versions
         run: echo "emsdk=$(node -p 'JSON.parse(require("fs").readFileSync("wasm/sources.lock.json")).emsdk.version')" >> "$GITHUB_OUTPUT"
@@ -54,6 +69,12 @@ jobs:
       - name: Package JavaScript, declarations and WASM
         working-directory: wasm
         run: npm pack --pack-destination ../build/wasm-artifacts
+      - name: Publish tested package with provenance
+        if: github.event_name == 'release'
+        working-directory: build/wasm-artifacts
+        env:
+          NPM_CONFIG_TAG: ${{ github.event.release.prerelease && 'next' || 'latest' }}
+        run: npm publish ./ifcopenshell-voxelization_toolkit-*.tgz --access public --provenance
       - uses: actions/upload-artifact@v4
         if: always()
         with:

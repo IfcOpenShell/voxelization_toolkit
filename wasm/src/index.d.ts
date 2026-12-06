@@ -39,7 +39,7 @@ export interface VoxelToolkit {
   readFile(path: string): Uint8Array;
   unlink(path: string): void;
 }
-export function createVoxelToolkit(options?: {
+export function initVoxelization(options?: {
   voxelSize?: number; chunkSize?: number; wasmBinary?: Uint8Array;
   locateFile?: (path: string, prefix: string) => string;
   print?: (text: string) => void; printErr?: (text: string) => void;
