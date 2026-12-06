@@ -39,7 +39,7 @@ public:
             throw;
         }
     }
-    buffer(resource r, buffer_view<const T> source) : buffer(r,source.size(),source.data()) {}
+    buffer(resource r, std::span<const T> source) : buffer(r,source.size(),source.data()) {}
     ~buffer() {
 #ifdef VOXEL_CUDA_PLUGIN
         resource_.deallocate(data_);
@@ -119,9 +119,9 @@ public:
         if (device != 0) throw std::invalid_argument("CPU execution requires device 0");
 #endif
     }
-    void coarse(buffer_view<const double> triangles, buffer_view<const int> ids,
-                buffer_view<const int> origins, int cs, double epsilon,
-                buffer_view<unsigned char> hits) override {
+    void coarse(std::span<const double> triangles, std::span<const int> ids,
+                std::span<const int> origins, int cs, double epsilon,
+                std::span<unsigned char> hits) override {
         triangles_ = std::make_unique<buffer<double>>(resource_,triangles);
         buffer<int> triangle_ids(resource_,ids), chunk_origins(resource_,origins);
         buffer<unsigned char> output(resource_,hits.size());
@@ -132,11 +132,11 @@ public:
         resource_.memcpy(hits.data(),out,hits.size());
         resource_.wait();
     }
-    void prepare_details(buffer_view<const int> ids) override {
+    void prepare_details(std::span<const int> ids) override {
         ids_ = std::make_unique<buffer<int>>(resource_,ids);
     }
-    void detailed(buffer_view<const int> offsets, buffer_view<const int> origins,
-                  int cs, double epsilon, buffer_view<unsigned char> occupancy) override {
+    void detailed(std::span<const int> offsets, std::span<const int> origins,
+                  int cs, double epsilon, std::span<unsigned char> occupancy) override {
         buffer<int> chunk_offsets(resource_,offsets), chunk_origins(resource_,origins);
         buffer<unsigned char> output(resource_,occupancy.size());
         const auto t = triangles_->data();

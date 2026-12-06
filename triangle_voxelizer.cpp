@@ -32,7 +32,7 @@ void require_triangle_voxelizer(voxelizer_backend backend) {
 }
 triangle_voxelizer::triangle_voxelizer(const voxelizer_options& options) : impl_(new implementation(options)) {}
 triangle_voxelizer::~triangle_voxelizer() = default;
-void triangle_voxelizer::Convert(buffer_view<const voxel_triangle> input,
+void triangle_voxelizer::Convert(std::span<const std::array<std::array<double, 3>, 3>> input,
                                 chunked_voxel_storage& storage, double epsilon,
                                 const chunked_voxel_storage* domain,
                                 voxelization_statistics* statistics) {
@@ -69,9 +69,9 @@ void triangle_voxelizer::Convert(const indexed_triangle_source& input,
     // Translate before uploading to retain precision for georeferenced models.
     arena_vector<double> triangles;
     triangles.reserve(input.size()*9);
-    input.for_each([&](const voxel_triangle& triangle) {
+    input.for_each([&](const std::array<std::array<double, 3>, 3>& triangle) {
         for (int i = 0; i < 9; ++i) {
-            const double value = (triangle[i] - storage.origin().get(i%3)) / storage.voxel_size();
+            const double value = (triangle[i/3][i%3] - storage.origin().get(i%3)) / storage.voxel_size();
             if (!std::isfinite(value)) throw std::invalid_argument("Non-finite triangle coordinate");
             triangles.push_back(value);
         }

@@ -50,7 +50,7 @@ voxel_desc_t descriptor(const std::string& type) {
     throw std::invalid_argument("Unknown voxel value format: " + type);
 }
 }
-indexed_triangle_range::indexed_triangle_range(buffer_view<const voxel_triangle> triangles,size_t first,size_t count)
+indexed_triangle_range::indexed_triangle_range(std::span<const std::array<std::array<double, 3>, 3>> triangles,size_t first,size_t count)
     : first_(first),count_(count) {
     if(!count || first>triangles.size() || count>triangles.size()-first)
         throw std::invalid_argument("Triangle range is empty or outside the triangle buffer");
@@ -59,12 +59,12 @@ indexed_triangle_range::indexed_triangle_range(buffer_view<const voxel_triangle>
         upper_[a]=-std::numeric_limits<double>::infinity();
     }
     for(size_t i=first;i<first+count;++i) for(int v=0;v<3;++v) for(int a=0;a<3;++a) {
-        const double value=triangles[i][3*v+a];
+        const double value=triangles[i][v][a];
         if(!std::isfinite(value)) throw std::invalid_argument("Non-finite triangle range coordinate");
         lower_[a]=std::min(lower_[a],value);upper_[a]=std::max(upper_[a],value);
     }
 }
-void validate_indexed_ranges(buffer_view<const indexed_triangle_range> ranges,size_t triangle_count) {
+void validate_indexed_ranges(std::span<const indexed_triangle_range> ranges,size_t triangle_count) {
     size_t end=0;
     for(const auto& range:ranges) {
         if(range.first()!=end || !range.count() || end>triangle_count || range.count()>triangle_count-end)
@@ -74,7 +74,7 @@ void validate_indexed_ranges(buffer_view<const indexed_triangle_range> ranges,si
     if(end!=triangle_count) throw std::invalid_argument("Triangle ranges must cover every triangle");
 }
 arena_vector<indexed_triangle_range> decode_indexed_ranges(const binary_buffer& input,
-    buffer_view<const voxel_triangle> triangles) {
+    std::span<const std::array<std::array<double, 3>, 3>> triangles) {
     if(input.scalar()!=buffer_scalar::bytes && input.scalar()!=buffer_scalar::uint32)
         throw std::invalid_argument("Triangle ranges require uint32 pairs");
     if(input.size()%8) throw std::invalid_argument("Triangle ranges require complete uint32 pairs");
@@ -130,7 +130,7 @@ bool indexed_triangle_range::intersects_domain(const chunked_voxel_storage& doma
         if(domain.get_chunk(make_vec(x,y,z))) return true;
     return false;
 }
-arena_vector<voxel_triangle> decode_indexed_geometry(const binary_buffer& vertices,
+arena_vector<std::array<std::array<double, 3>, 3>> decode_indexed_geometry(const binary_buffer& vertices,
     const binary_buffer& indices,const std::string& vertex_type,const std::string& index_type) {
     const auto vt=format(vertices,vertex_type,buffer_scalar::float32);
     const auto it=format(indices,index_type,buffer_scalar::uint32);
@@ -149,12 +149,12 @@ arena_vector<voxel_triangle> decode_indexed_geometry(const binary_buffer& vertic
         if(!std::isfinite(value)) throw std::invalid_argument("Vertex coordinates must be finite");
         points[i][axis]=value;
     }
-    arena_vector<voxel_triangle> triangles(nt);
+    arena_vector<std::array<std::array<double, 3>, 3>> triangles(nt);
     for(size_t i=0;i<nt;++i) for(size_t corner=0;corner<3;++corner) {
         const auto index=read_unsigned(indices.data()+(3*i+corner)*iw,iw);
         if((it == buffer_scalar::int32 && index > uint64_t(INT32_MAX)) || index >= nv)
             throw std::out_of_range("Triangle index is outside the vertex buffer");
-        std::copy(points[size_t(index)].begin(),points[size_t(index)].end(),triangles[i].begin()+3*corner);
+        triangles[i][corner]=points[size_t(index)];
     }
     return triangles;
 }
@@ -177,9 +177,9 @@ std::unique_ptr<chunked_voxel_storage> voxelize_indexed_geometry(const binary_bu
         : arena_vector<indexed_triangle_range>{};
     std::array<double,3> lower{}, upper{};
     if(!triangles.empty()) {
-        lower={triangles[0][0],triangles[0][1],triangles[0][2]}; upper=lower;
+        lower={triangles[0][0][0],triangles[0][0][1],triangles[0][0][2]}; upper=lower;
         for(const auto& triangle:triangles) for(size_t p=0;p<3;++p) for(size_t a=0;a<3;++a) {
-            const auto v=triangle[3*p+a];
+            const auto v=triangle[p][a];
             if(!std::isfinite(v/options.voxel_size) || std::abs(v/options.voxel_size) > double(INT32_MAX/4))
                 throw std::out_of_range("Vertex coordinates exceed supported voxel grid indexing");
             lower[a]=std::min(lower[a],v); upper[a]=std::max(upper[a],v);
@@ -206,7 +206,7 @@ std::unique_ptr<chunked_voxel_storage> voxelize_indexed_geometry(const binary_bu
         ? std::unique_ptr<chunked_voxel_storage>(options.grid->empty_copy_as(&desc))
         : std::make_unique<chunked_voxel_storage>(lower[0],lower[1],lower[2],options.voxel_size,
             dimensions[0],dimensions[1],dimensions[2],options.chunk_size,desc);
-    auto rasterize = [&](buffer_view<const voxel_triangle> source,chunked_voxel_storage& target) {
+    auto rasterize = [&](std::span<const std::array<std::array<double, 3>, 3>> source,chunked_voxel_storage& target) {
         if(options.execution.execution_mode == voxelizer_execution_mode::single_pass) {
             if(options.execution.backend != voxelizer_backend::cpu || options.execution.device != 0)
                 throw std::invalid_argument("single_pass requires CPU execution and device 0");

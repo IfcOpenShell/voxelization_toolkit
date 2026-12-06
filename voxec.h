@@ -2041,7 +2041,7 @@ public:
             scope.get_value_or<std::string>("execution_mode",scope.get_value_or<std::string>("EXECUTION_MODE","single_pass")),
             scope.get_value_or<std::string>("backend",scope.get_value_or<std::string>("VOXEL_BACKEND","cpu")),
             scope.get_value_or<int>("device",scope.get_value_or<int>("VOXEL_DEVICE",0)));
-        std::vector<voxel_triangle> triangles;
+        std::vector<std::array<std::array<double, 3>, 3>> triangles;
         if (options.levels)
             for (const auto& shape : *scope.get_value<geometry_collection_t*>("surfaces"))
                 append_voxel_triangles(shape.second,triangles);

@@ -4,7 +4,7 @@
 #include "voxel_triangles.h"
 #include "voxelizer_options.h"
 #include "storage.h"
-#include "buffer_view.h"
+#include <span>
 #include "indexed_geometry.h"
 
 struct hierarchical_refinement_statistics {
@@ -19,7 +19,7 @@ struct hierarchical_traversal_options {
     size_t levels = 1;
     double epsilon = 1e-9;
     voxelizer_options voxelizer;
-    buffer_view<const indexed_triangle_range> ranges{nullptr,size_t(0)};
+    std::span<const indexed_triangle_range> ranges{};
     hierarchical_traversal_statistics* statistics=nullptr;
 };
 
@@ -28,7 +28,7 @@ struct hierarchical_traversal_options {
 // chunks define the refined domain, including allocated chunks with zero visits.
 // Null chunks are outside that domain, not classified as interior.
 std::unique_ptr<chunked_voxel_storage> hierarchical_traversal(
-    buffer_view<const voxel_triangle> triangles, chunked_voxel_storage& input,
+    std::span<const std::array<std::array<double, 3>, 3>> triangles, chunked_voxel_storage& input,
     chunked_voxel_storage& seeds, const hierarchical_traversal_options& options = {});
 
 #endif

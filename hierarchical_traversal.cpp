@@ -73,7 +73,7 @@ bool known_exterior(const std::vector<level>& history, size_t at, grid_index p, 
 }
 
 std::unique_ptr<chunked_voxel_storage> hierarchical_traversal(
-    buffer_view<const voxel_triangle> triangles, chunked_voxel_storage& input,
+    std::span<const std::array<std::array<double, 3>, 3>> triangles, chunked_voxel_storage& input,
     chunked_voxel_storage& seeds, const hierarchical_traversal_options& options) {
     if (options.factor < 2 || options.factor > size_t(std::numeric_limits<int>::max()))
         throw std::invalid_argument("Refinement factor must be an integer of at least two");
@@ -82,7 +82,7 @@ std::unique_ptr<chunked_voxel_storage> hierarchical_traversal(
     if (input.base()) throw std::invalid_argument("Hierarchical traversal requires an owning input grid");
     if (!options.ranges.empty()) validate_indexed_ranges(options.ranges,triangles.size());
     if (options.statistics) options.statistics->levels.clear();
-    for (const auto& t : triangles) for (double v : t)
+    for (const auto& t : triangles) for (const auto& vertex : t) for (double v : vertex)
         if (!std::isfinite(v)) throw std::invalid_argument("Non-finite triangle coordinate");
 
     bit_t bits;

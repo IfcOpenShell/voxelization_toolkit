@@ -2,7 +2,7 @@
 #define TRIANGLE_VOXELIZER_H
 #include "voxel_triangles.h"
 #include "voxelizer_options.h"
-#include "buffer_view.h"
+#include <span>
 #include <memory>
 #include <cstddef>
 class chunked_voxel_storage;
@@ -16,7 +16,7 @@ struct voxelization_statistics {
 };
 
 bool triangle_voxelizer_available(voxelizer_backend backend = voxelizer_backend::cpu);
-void rasterize_single_pass(buffer_view<const voxel_triangle>, chunked_voxel_storage&,
+void rasterize_single_pass(std::span<const std::array<std::array<double, 3>, 3>>, chunked_voxel_storage&,
                           double epsilon = 0., const chunked_voxel_storage* domain = nullptr);
 void rasterize_single_pass(const indexed_triangle_source&,chunked_voxel_storage&,
                           double epsilon = 0.,const chunked_voxel_storage* domain = nullptr);
@@ -30,7 +30,7 @@ class triangle_voxelizer {
 public:
     explicit triangle_voxelizer(const voxelizer_options& = select_voxelizer("two_pass"));
     ~triangle_voxelizer();
-    void Convert(buffer_view<const voxel_triangle>, chunked_voxel_storage&, double epsilon = 0.,
+    void Convert(std::span<const std::array<std::array<double, 3>, 3>>, chunked_voxel_storage&, double epsilon = 0.,
                  const chunked_voxel_storage* domain = nullptr,
                  voxelization_statistics* statistics = nullptr);
     void Convert(const indexed_triangle_source&,chunked_voxel_storage&,double epsilon = 0.,

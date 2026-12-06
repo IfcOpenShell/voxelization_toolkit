@@ -431,7 +431,7 @@ public:
 
 	void Convert() {
         if (options_.execution_mode == voxelizer_execution_mode::two_pass) {
-            std::vector<voxel_triangle> triangles;
+            std::vector<std::array<std::array<double, 3>, 3>> triangles;
             append_voxel_triangles(shape_, triangles);
             triangle_voxelizer(options_).Convert(triangles, *ds_, eps_);
             return;

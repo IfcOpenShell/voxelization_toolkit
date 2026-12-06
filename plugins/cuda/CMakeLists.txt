@@ -13,7 +13,7 @@ if(UNIX AND NOT APPLE)
     # A CUDA-enabled Camp/RAJA must not interpose the CPU core's implementation.
     target_link_options(voxel_backend_cuda PRIVATE "LINKER:--exclude-libs,ALL")
 endif()
-set_target_properties(voxel_backend_cuda PROPERTIES CXX_STANDARD 17 CUDA_STANDARD 20
+set_target_properties(voxel_backend_cuda PROPERTIES CXX_STANDARD 20 CUDA_STANDARD 20
     CUDA_STANDARD_REQUIRED ON CXX_VISIBILITY_PRESET hidden CUDA_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON)
 target_compile_options(voxel_backend_cuda PRIVATE

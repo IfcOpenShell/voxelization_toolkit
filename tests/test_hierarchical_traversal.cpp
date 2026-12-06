@@ -9,21 +9,21 @@
 namespace {
 using position = vec_n<3,size_t>;
 
-std::vector<voxel_triangle> box(double x, double y, double z, double size) {
+std::vector<std::array<std::array<double, 3>, 3>> box(double x, double y, double z, double size) {
     auto shape = BRepPrimAPI_MakeBox(gp_Pnt(x,y,z),size,size,size).Shape();
     BRepMesh_IncrementalMesh mesh(shape,0.1);
-    std::vector<voxel_triangle> triangles;
+    std::vector<std::array<std::array<double, 3>, 3>> triangles;
     append_voxel_triangles(shape,triangles);
     return triangles;
 }
 
 // Exhaustive reference, independent of chunk selection and boundary seeding.
-void raster_reference(const std::vector<voxel_triangle>& triangles, chunked_voxel_storage& storage) {
+void raster_reference(const std::vector<std::array<std::array<double, 3>, 3>>& triangles, chunked_voxel_storage& storage) {
     const auto e = storage.extents();
     double half[3] = {storage.voxel_size()/2+1e-9,storage.voxel_size()/2+1e-9,storage.voxel_size()/2+1e-9};
     for (const auto& t : triangles) {
         double vertices[3][3];
-        for (int i = 0; i < 3; ++i) for (int a = 0; a < 3; ++a) vertices[i][a] = t[3*i+a];
+        for (int i = 0; i < 3; ++i) for (int a = 0; a < 3; ++a) vertices[i][a] = t[i][a];
         for (size_t z = 0; z < e.get(2); ++z)
             for (size_t y = 0; y < e.get(1); ++y)
                 for (size_t x = 0; x < e.get(0); ++x) {
@@ -51,7 +51,7 @@ std::unique_ptr<chunked_voxel_storage> flood_reference(chunked_voxel_storage& ba
     return result;
 }
 
-void compare_domain(const std::vector<voxel_triangle>& triangles, chunked_voxel_storage& actual) {
+void compare_domain(const std::vector<std::array<std::array<double, 3>, 3>>& triangles, chunked_voxel_storage& actual) {
     std::unique_ptr<chunked_voxel_storage> barrier(actual.empty_copy());
     raster_reference(triangles,*barrier);
     auto expected = flood_reference(*barrier);
@@ -99,8 +99,8 @@ TEST(HierarchicalTraversal, RepeatedRefinementMatchesUniformExterior) {
 }
 
 TEST(HierarchicalTraversal, RefinesZeroVisitedChunkAtExteriorFace) {
-    const std::vector<voxel_triangle> triangles{
-        {4.6,0,0, 4.6,8,0, 4.6,8,8}, {4.6,0,0, 4.6,8,8, 4.6,0,8}};
+    const std::vector<std::array<std::array<double, 3>, 3>> triangles{
+        {{{4.6, 0, 0}, {4.6, 8, 0}, {4.6, 8, 8}}}, {{{4.6, 0, 0}, {4.6, 8, 8}, {4.6, 0, 8}}}};
     chunked_voxel_storage barrier(0,0,0,1,8,8,8,4);
     raster_reference(triangles,barrier);
     std::unique_ptr<chunked_voxel_storage> seed(barrier.empty_copy());

@@ -15,7 +15,7 @@ TEST(IndexedGeometry, OwnedBuffersAndIndependentOccupancyReference) {
     source[0]=1000;
     auto triangles=decode_indexed_geometry(v,i);
     ASSERT_EQ(triangles.size(),12);
-    EXPECT_DOUBLE_EQ(triangles[0][0],double(vertices[0]));
+    EXPECT_DOUBLE_EQ(triangles[0][0][0],double(vertices[0]));
     indexed_voxelization_options options; options.voxel_size=.25; options.chunk_size=4; options.padding=4;
     for(const auto& execution_mode: {"single_pass","two_pass"}) {
     options.execution=select_voxelizer(execution_mode);
@@ -27,7 +27,9 @@ TEST(IndexedGeometry, OwnedBuffersAndIndependentOccupancyReference) {
         double center[3]; actual->GetCenter(x,y,z,center[0],center[1],center[2]);
         bool expected=false;
         for(const auto& t:triangles) {
-            double points[3][3]; std::copy(t.begin(),t.end(),&points[0][0]);
+            double points[3][3];
+            for (size_t corner=0;corner<3;++corner)
+                std::copy(t[corner].begin(),t[corner].end(),points[corner]);
             if(triBoxOverlap(center,half,points)) { expected=true; break; }
         }
         ASSERT_EQ(actual->Get(make_vec(x,y,z)),expected);
@@ -122,7 +124,7 @@ TEST(IndexedGeometry, ValidatedProductRangesAndConservativeProjection) {
     indexed_range_mask mask(2);mask.disable(0);
     indexed_triangle_source stream(triangles,ranges,mask.words());
     size_t visited=0;
-    stream.for_each([&](const voxel_triangle& triangle) { EXPECT_EQ(triangle,triangles[6+visited]);++visited; });
+    stream.for_each([&](const std::array<std::array<double, 3>, 3>& triangle) { EXPECT_EQ(triangle,triangles[6+visited]);++visited; });
     EXPECT_EQ(visited,6);
     EXPECT_EQ(stream.size(),6);
     mask.disable(1);
@@ -139,8 +141,7 @@ TEST(IndexedGeometry, ValidatedProductRangesAndConservativeProjection) {
 
     // A zero primitive belongs to the domain. Strict world-space rejection would
     // lose this near-Z=0 contact after the executor normalizes its coordinates.
-    const std::vector<voxel_triangle> near_face{{.2,.2,2.220446049250313e-16,
-        .8,.2,2.220446049250313e-16,.2,.8,1.}};
+    const std::vector<std::array<std::array<double, 3>, 3>> near_face{{{{.2, .2, 2.220446049250313e-16}, {.8, .2, 2.220446049250313e-16}, {.2, .8, 1.}}}};
     const indexed_triangle_range range(near_face,0,1);
     chunked_voxel_storage domain(0.,0.,-8.,.0625,16,16,144,8);
     domain.create_constant(make_vec<size_t>(0,0,15),0);

@@ -51,7 +51,7 @@ conda install -c ifcopenshell voxelization_toolkit
 ## Building and execution
 
 Provide dependency prefixes and a CPU-only RAJA 2026.07 installation. The host
-uses C++17; its private RAJA executor uses C++20. On Windows use the dynamic MSVC CRT.
+and its private RAJA executor use C++20. On Windows use the dynamic MSVC CRT.
 
 ```sh
 cmake -S . -B build/native -DCMAKE_PREFIX_PATH=/path/to/sdk -DRAJA_DIR=/path/to/raja-cpu/lib/cmake/raja

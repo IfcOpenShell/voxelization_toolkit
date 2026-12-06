@@ -193,7 +193,7 @@ public:
         if (voxelizer_options_.execution_mode == voxelizer_execution_mode::two_pass) {
             portable = std::make_unique<triangle_voxelizer>(voxelizer_options_);
             if (!volume.y) {
-                std::vector<voxel_triangle> triangles;
+                std::vector<std::array<std::array<double, 3>, 3>> triangles;
                 for (auto it = a; it != b; ++it) append_voxel_triangles(it->second, triangles);
                 portable->Convert(triangles, *voxels_, 1e-9);
                 progress_(100);
@@ -204,7 +204,7 @@ public:
 
             if (portable) {
                 if (!volume.y) break; // Entire surface collection was processed together.
-                std::vector<voxel_triangle> triangles;
+                std::vector<std::array<std::array<double, 3>, 3>> triangles;
                 append_voxel_triangles(it->second, triangles);
                 portable->Convert(triangles, *to_write, 1e-9);
             } else {

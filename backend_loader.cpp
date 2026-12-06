@@ -39,16 +39,16 @@ public:
         if (!context_) throw std::runtime_error("CUDA plugin returned an empty context");
     }
     ~plugin_backend() override { if (context_) api_->destroy(context_); }
-    void coarse(buffer_view<const double> t,buffer_view<const int> ids,
-        buffer_view<const int> origins,int cs,double eps,buffer_view<unsigned char> out) override {
+    void coarse(std::span<const double> t,std::span<const int> ids,
+        std::span<const int> origins,int cs,double eps,std::span<unsigned char> out) override {
         check(api_->coarse(context_,t.data(),t.size(),ids.data(),ids.size(),origins.data(),cs,eps,
             out.data(),error_,sizeof(error_)));
     }
-    void prepare_details(buffer_view<const int> ids) override {
+    void prepare_details(std::span<const int> ids) override {
         check(api_->prepare(context_,ids.data(),ids.size(),error_,sizeof(error_)));
     }
-    void detailed(buffer_view<const int> offsets,buffer_view<const int> origins,
-        int cs,double eps,buffer_view<unsigned char> out) override {
+    void detailed(std::span<const int> offsets,std::span<const int> origins,
+        int cs,double eps,std::span<unsigned char> out) override {
         check(api_->detailed(context_,offsets.data(),offsets.size(),origins.data(),cs,eps,
             out.data(),out.size(),error_,sizeof(error_)));
     }

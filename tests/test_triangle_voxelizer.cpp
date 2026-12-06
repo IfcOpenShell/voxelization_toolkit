@@ -23,7 +23,7 @@ protected:
 
     // Independent existing triangle-box predicate, exhaustively over the domain.
     // No binning or candidate clipping is shared with the implementation.
-    void compare(const std::vector<voxel_triangle>& triangles, chunked_voxel_storage& actual, double epsilon = 0.) {
+    void compare(const std::vector<std::array<std::array<double, 3>, 3>>& triangles, chunked_voxel_storage& actual, double epsilon = 0.) {
         std::unique_ptr<chunked_voxel_storage> expected(actual.empty_copy());
         double half[3] = {actual.voxel_size()/2+epsilon, actual.voxel_size()/2+epsilon, actual.voxel_size()/2+epsilon};
         const auto ext = actual.extents();
@@ -34,7 +34,8 @@ protected:
                     actual.GetCenter(x,y,z,center[0],center[1],center[2]);
                     for (auto triangle : triangles) {
                         double v[3][3];
-                        std::copy(triangle.begin(), triangle.end(), &v[0][0]);
+                        for (size_t corner = 0; corner < 3; ++corner)
+                            std::copy(triangle[corner].begin(), triangle[corner].end(), v[corner]);
                         if (triBoxOverlap(center, half, v)) { expected->Set(make_vec(x,y,z)); break; }
                     }
                 }
@@ -62,14 +63,14 @@ TEST(VoxelizerSelection, ValidatesNamesAndUnavailableBackend) {
 }
 
 TEST_F(TriangleVoxelizer, ClippingBoundariesAndNonByteAlignedChunks) {
-    std::vector<voxel_triangle> triangles{
-        {0,0,0, 12,0,0, 0,12,0},           // domain boundary
-        {6,1,1, 6,11,1, 6,1,11},           // chunk boundary, touches both sides
-        {-4,4,5, 9,4,5, 4,15,6},           // partly outside
-        {-9,-9,-9, -4,-9,-9, -9,-4,-9},   // entirely outside
-        {12,1,1, 12,9,1, 12,1,9},          // upper domain boundary
-        {3,3,3, 3,3,3, 3,3,3},             // point
-        {1,2,3, 5,6,7, 9,10,11}            // line
+    std::vector<std::array<std::array<double, 3>, 3>> triangles{
+        {{{0, 0, 0}, {12, 0, 0}, {0, 12, 0}}},           // domain boundary
+        {{{6, 1, 1}, {6, 11, 1}, {6, 1, 11}}},           // chunk boundary, touches both sides
+        {{{-4, 4, 5}, {9, 4, 5}, {4, 15, 6}}},           // partly outside
+        {{{-9, -9, -9}, {-4, -9, -9}, {-9, -4, -9}}},   // entirely outside
+        {{{12, 1, 1}, {12, 9, 1}, {12, 1, 9}}},          // upper domain boundary
+        {{{3, 3, 3}, {3, 3, 3}, {3, 3, 3}}},             // point
+        {{{1, 2, 3}, {5, 6, 7}, {9, 10, 11}}}            // line
     };
     for (size_t cs : {size_t(1),size_t(3),size_t(4),size_t(8),size_t(9)}) {
         chunked_voxel_storage storage(0,0,0,1,12,12,12,cs);
@@ -83,8 +84,8 @@ TEST_F(TriangleVoxelizer, ClippingBoundariesAndNonByteAlignedChunks) {
 TEST_F(TriangleVoxelizer, RandomTrianglesAndEpsilonMatchReference) {
     std::mt19937 random(12345);
     std::uniform_real_distribution<double> position(-2.,14.);
-    std::vector<voxel_triangle> triangles(30);
-    for (auto& triangle : triangles) for (auto& coordinate : triangle) coordinate = position(random);
+    std::vector<std::array<std::array<double, 3>, 3>> triangles(30);
+    for (auto& triangle : triangles) for (auto& vertex : triangle) for (auto& coordinate : vertex) coordinate = position(random);
     for (double epsilon : {0., 1e-9, 0.2, 1.1}) {
         chunked_voxel_storage storage(0,0,0,1,12,12,12,4);
         compare(triangles, storage, epsilon);
@@ -95,7 +96,7 @@ TEST_F(TriangleVoxelizer, AllFormatsAndTranslatedDomain) {
     for (auto format : {voxel_desc_t(bit_t{}),voxel_desc_t(voxel_uint8_t{}),
                         voxel_desc_t(voxel_uint32_t{}),voxel_desc_t(normal_and_curvature_t{})}) {
         chunked_voxel_storage storage(1000000,-1000000,0,0.25,12,12,12,4,format);
-        compare({{1000000.25,-999999.75,0.5, 1000002.25,-999999.75,0.5, 1000000.25,-999997.75,2.}}, storage);
+        compare({{{{1000000.25, -999999.75, 0.5}, {1000002.25, -999999.75, 0.5}, {1000000.25, -999997.75, 2.}}}}, storage);
         for (const auto& c : storage.empty_chunks()) EXPECT_EQ(storage.get_chunk(c), nullptr);
         EXPECT_EQ(storage.value_bits(), format.bits);
     }
@@ -105,7 +106,8 @@ TEST_F(TriangleVoxelizer, CoarsePassRejectsEmptyChunksAndPreservesExistingValues
     chunked_voxel_storage storage(0,0,0,1,32,32,32,4,voxel_uint32_t{});
     storage.create_constant(make_vec<size_t>(0,0,0),42);
     const auto extents = storage.extents();
-    engine->Convert({{1,1,1, 29,29,1, 29,29,2}},storage);
+    const std::array<std::array<double, 3>, 3> triangle{{{1,1,1}, {29,29,1}, {29,29,2}}};
+    engine->Convert(std::span(&triangle, 1),storage);
     EXPECT_EQ(storage.get_chunk(make_vec<size_t>(0,7,0)),nullptr); // inside AABB, away from triangle
     EXPECT_EQ(storage.get_chunk(make_vec<size_t>(7,0,0)),nullptr);
     EXPECT_EQ(storage.get_chunk(make_vec<size_t>(7,7,7)),nullptr);
@@ -166,20 +168,21 @@ TEST_F(TriangleVoxelizer, EmptyAndInvalidInputs) {
     EXPECT_THROW(triangle_voxelizer invalid(invalid_options),std::invalid_argument);
     chunked_voxel_storage storage(0,0,0,1,8,8,8,4);
     engine->Convert({},storage);
-    engine->Convert({{20,20,20, 21,20,20, 20,21,20}},storage);
+    const std::array<std::array<double, 3>, 3> outside{{{20,20,20}, {21,20,20}, {20,21,20}}};
+    engine->Convert(std::span(&outside, 1),storage);
     EXPECT_EQ(storage.count(),0);
     EXPECT_EQ(storage.empty_chunks().size(),8);
     EXPECT_THROW(engine->Convert({},storage,-1),std::invalid_argument);
-    voxel_triangle invalid{}; invalid[0] = std::numeric_limits<double>::quiet_NaN();
-    EXPECT_THROW(engine->Convert({invalid},storage),std::invalid_argument);
-    std::vector<voxel_triangle> triangles;
+    std::array<std::array<double, 3>, 3> invalid{}; invalid[0][0] = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_THROW(engine->Convert(std::span(&invalid, 1),storage),std::invalid_argument);
+    std::vector<std::array<std::array<double, 3>, 3>> triangles;
     auto face = BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakePolygon(
         gp_Pnt(1,1,1),gp_Pnt(2,1,1),gp_Pnt(1,2,1),true).Wire()).Face();
     EXPECT_THROW(append_voxel_triangles(face,triangles),std::runtime_error);
 }
 
 TEST_F(TriangleVoxelizer, RestrictedDomainAndInvalidGrid) {
-    const std::vector<voxel_triangle> triangles{{1.2,1.3,1.4, 14.2,1.3,1.4, 1.2,14.3,10.4}};
+    const std::vector<std::array<std::array<double, 3>, 3>> triangles{{{{1.2, 1.3, 1.4}, {14.2, 1.3, 1.4}, {1.2, 14.3, 10.4}}}};
     chunked_voxel_storage full(0,0,0,1,16,16,16,4), restricted(0,0,0,1,16,16,16,4);
     chunked_voxel_storage domain(0,0,0,1,16,16,16,4);
     const auto selected = make_vec<size_t>(1,1,0);
