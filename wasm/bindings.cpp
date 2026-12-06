@@ -2,6 +2,7 @@
 #include <emscripten/emscripten.h>
 #include <nlohmann/json.hpp>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <unordered_map>
 #include <boost/algorithm/string.hpp>
@@ -161,7 +162,10 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_invoke(const char* request) {
 EMSCRIPTEN_KEEPALIVE uint32_t voxec_buffer_create(const void* data,size_t size,int scalar) noexcept {
     try {
         if(scalar<int(buffer_scalar::bytes) || scalar>int(buffer_scalar::int32)) throw std::invalid_argument("Unknown buffer type");
-        return store({binary_buffer(data,size,buffer_scalar(scalar)),{}});
+        if(size && !data) throw std::invalid_argument("Null buffer with nonzero length");
+        auto bytes=std::make_shared<arena_vector<unsigned char>>(size);
+        if(size) std::memcpy(bytes->data(),data,size);
+        return store({binary_buffer{buffer_scalar(scalar),std::move(bytes)},{}});
     } catch(const std::exception& error) { last_error=error.what(); return 0; }
 }
 EMSCRIPTEN_KEEPALIVE const char* voxec_last_error() { return last_error.c_str(); }

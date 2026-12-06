@@ -9,6 +9,7 @@
 #include <string>
 #include <algorithm>
 #include <utility>
+#include <stdexcept>
 class chunked_voxel_storage;
 
 // Immutable mesh-range AABB, computed from the decoded triangles rather than an

@@ -1232,7 +1232,7 @@ namespace {
 			return "{\"count\":" + boost::lexical_cast<std::string>(v->count()) + "}";
 		}
 		std::string operator()(const binary_buffer& v) const {
-			return "{\"buffer_bytes\":" + std::to_string(v.size()) + "}";
+			return "{\"buffer_bytes\":" + std::to_string(v.second ? v.second->size() : 0) + "}";
 		}
 	};
 }

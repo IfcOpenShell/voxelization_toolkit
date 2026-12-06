@@ -193,7 +193,7 @@ public:
 	void operator()(geometry_collection_t* const v) { }
 
 	void operator()(chunked_voxel_storage* const v) { }
-	void operator()(const binary_buffer& v) { v_=std::string("buffer: ")+std::to_string(v.size())+" bytes"; }
+	void operator()(const binary_buffer& v) { v_=std::string("buffer: ")+std::to_string(v.second ? v.second->size() : 0)+" bytes"; }
 };
 
 template <typename T, typename U, typename Ts, typename Us>

@@ -2,12 +2,15 @@
 #include "../polyfill.h"
 #include <gtest/gtest.h>
 #include <limits>
+#include <cstring>
 namespace {
 std::vector<float> vertices{2.2f,2.2f,2.2f, 3.2f,2.2f,2.2f, 3.2f,3.2f,2.2f, 2.2f,3.2f,2.2f,
     2.2f,2.2f,3.2f, 3.2f,2.2f,3.2f, 3.2f,3.2f,3.2f, 2.2f,3.2f,3.2f};
 std::vector<uint32_t> indices{0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7};
 template<class T> binary_buffer buffer(const std::vector<T>& values,buffer_scalar type=buffer_scalar::bytes) {
-    return binary_buffer(values.data(),values.size()*sizeof(T),type);
+    auto bytes=std::make_shared<arena_vector<unsigned char>>(values.size()*sizeof(T));
+    if(!bytes->empty()) std::memcpy(bytes->data(),values.data(),bytes->size());
+    return {type,std::move(bytes)};
 }
 TEST(IndexedGeometry, OwnedBuffersAndIndependentOccupancyReference) {
     auto source=vertices;
@@ -81,8 +84,8 @@ TEST(IndexedGeometry, CallerRangesControlIndependentVolumeFills) {
 }
 TEST(IndexedGeometry, RejectsMalformedAndUnsupportedInputs) {
     auto v=buffer(vertices), i=buffer(indices);
-    EXPECT_THROW(decode_indexed_geometry(binary_buffer(vertices.data(),5),i),std::invalid_argument);
-    EXPECT_THROW(decode_indexed_geometry(v,binary_buffer(indices.data(),5)),std::invalid_argument);
+    EXPECT_THROW(decode_indexed_geometry(binary_buffer{buffer_scalar::bytes,std::make_shared<const arena_vector<unsigned char>>(5)},i),std::invalid_argument);
+    EXPECT_THROW(decode_indexed_geometry(v,binary_buffer{buffer_scalar::bytes,std::make_shared<const arena_vector<unsigned char>>(5)}),std::invalid_argument);
     auto invalid=indices; invalid[0]=8;
     EXPECT_THROW(decode_indexed_geometry(v,buffer(invalid)),std::out_of_range);
     std::vector<int32_t> signed_indices(indices.begin(),indices.end()); signed_indices[0]=-1;

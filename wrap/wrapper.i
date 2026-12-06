@@ -4,6 +4,7 @@
 %{
 #include <Python.h>
 #include <vector>
+#include <cstring>
 #include <boost/algorithm/string.hpp>
 #include "voxel_features.h"
 #ifdef WITH_IFC
@@ -286,7 +287,9 @@ binary_buffer python_binary_buffer(PyObject* obj) {
     else if((format=="I" || format=="L") && view.itemsize==4) scalar=buffer_scalar::uint32;
     else if((format=="i" || format=="l") && view.itemsize==4) scalar=buffer_scalar::int32;
     else throw std::invalid_argument("Unsupported buffer scalar format: " + format);
-    return binary_buffer(view.buf,size_t(view.len),scalar);
+    auto bytes=std::make_shared<arena_vector<unsigned char>>(size_t(view.len));
+    if(view.len) std::memcpy(bytes->data(),view.buf,size_t(view.len));
+    return {scalar,std::move(bytes)};
 }
 
 void populate_scope(scope_map& scope, const argument_spec& spec, PyObject* obj) {

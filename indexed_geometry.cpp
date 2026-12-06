@@ -3,11 +3,12 @@
 #include "triangle_voxelizer.h"
 #include "traversal.h"
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 namespace {
 buffer_scalar format(const binary_buffer& buffer,const std::string& name,buffer_scalar fallback) {
-    buffer_scalar result = buffer.scalar() == buffer_scalar::bytes ? fallback : buffer.scalar();
+    buffer_scalar result = buffer.first == buffer_scalar::bytes ? fallback : buffer.first;
     if (!name.empty()) {
         if (name == "float32") result=buffer_scalar::float32;
         else if (name == "float64") result=buffer_scalar::float64;
@@ -16,7 +17,7 @@ buffer_scalar format(const binary_buffer& buffer,const std::string& name,buffer_
         else if (name == "uint32") result=buffer_scalar::uint32;
         else if (name == "int32") result=buffer_scalar::int32;
         else throw std::invalid_argument("Unknown buffer scalar type: " + name);
-        if (buffer.scalar() != buffer_scalar::bytes && buffer.scalar() != result)
+        if (buffer.first != buffer_scalar::bytes && buffer.first != result)
             throw std::invalid_argument("Buffer scalar type disagrees with the requested format");
     }
     return result;
@@ -75,14 +76,16 @@ void validate_indexed_ranges(std::span<const indexed_triangle_range> ranges,size
 }
 arena_vector<indexed_triangle_range> decode_indexed_ranges(const binary_buffer& input,
     std::span<const std::array<std::array<double, 3>, 3>> triangles) {
-    if(input.scalar()!=buffer_scalar::bytes && input.scalar()!=buffer_scalar::uint32)
+    std::span<const unsigned char> bytes;
+    if(input.second) bytes=*input.second;
+    if(input.first!=buffer_scalar::bytes && input.first!=buffer_scalar::uint32)
         throw std::invalid_argument("Triangle ranges require uint32 pairs");
-    if(input.size()%8) throw std::invalid_argument("Triangle ranges require complete uint32 pairs");
+    if(bytes.size()%8) throw std::invalid_argument("Triangle ranges require complete uint32 pairs");
     arena_vector<indexed_triangle_range> ranges;
-    ranges.reserve(input.size()/8);
-    for(size_t offset=0;offset<input.size();offset+=8)
-        ranges.emplace_back(triangles,size_t(read_unsigned(input.data()+offset,4)),
-                            size_t(read_unsigned(input.data()+offset+4,4)));
+    ranges.reserve(bytes.size()/8);
+    for(size_t offset=0;offset<bytes.size();offset+=8)
+        ranges.emplace_back(triangles,size_t(read_unsigned(bytes.data()+offset,4)),
+                            size_t(read_unsigned(bytes.data()+offset+4,4)));
     validate_indexed_ranges(ranges,triangles.size());
     return ranges;
 }
@@ -132,6 +135,9 @@ bool indexed_triangle_range::intersects_domain(const chunked_voxel_storage& doma
 }
 arena_vector<std::array<std::array<double, 3>, 3>> decode_indexed_geometry(const binary_buffer& vertices,
     const binary_buffer& indices,const std::string& vertex_type,const std::string& index_type) {
+    std::span<const unsigned char> vertex_bytes, index_bytes;
+    if(vertices.second) vertex_bytes=*vertices.second;
+    if(indices.second) index_bytes=*indices.second;
     const auto vt=format(vertices,vertex_type,buffer_scalar::float32);
     const auto it=format(indices,index_type,buffer_scalar::uint32);
     if(vt != buffer_scalar::float32 && vt != buffer_scalar::float64)
@@ -139,19 +145,19 @@ arena_vector<std::array<std::array<double, 3>, 3>> decode_indexed_geometry(const
     if(it != buffer_scalar::uint8 && it != buffer_scalar::uint16 && it != buffer_scalar::uint32 && it != buffer_scalar::int32)
         throw std::invalid_argument("Indices require uint8, uint16, uint32 or int32 scalars");
     const auto vw=width(vt), iw=width(it);
-    if(vertices.size()%(3*vw)) throw std::invalid_argument("Vertex buffer must contain complete XYZ triples");
-    if(indices.size()%(3*iw)) throw std::invalid_argument("Index buffer must contain complete triangle triples");
-    const auto nv=vertices.size()/(3*vw), nt=indices.size()/(3*iw);
+    if(vertex_bytes.size()%(3*vw)) throw std::invalid_argument("Vertex buffer must contain complete XYZ triples");
+    if(index_bytes.size()%(3*iw)) throw std::invalid_argument("Index buffer must contain complete triangle triples");
+    const auto nv=vertex_bytes.size()/(3*vw), nt=index_bytes.size()/(3*iw);
     if(nt > size_t(std::numeric_limits<int>::max()/9)) throw std::length_error("Too many indexed triangles");
     arena_vector<std::array<double,3>> points(nv);
     for(size_t i=0;i<nv;++i) for(size_t axis=0;axis<3;++axis) {
-        auto value=coordinate(vertices.data()+(3*i+axis)*vw,vt);
+        auto value=coordinate(vertex_bytes.data()+(3*i+axis)*vw,vt);
         if(!std::isfinite(value)) throw std::invalid_argument("Vertex coordinates must be finite");
         points[i][axis]=value;
     }
     arena_vector<std::array<std::array<double, 3>, 3>> triangles(nt);
     for(size_t i=0;i<nt;++i) for(size_t corner=0;corner<3;++corner) {
-        const auto index=read_unsigned(indices.data()+(3*i+corner)*iw,iw);
+        const auto index=read_unsigned(index_bytes.data()+(3*i+corner)*iw,iw);
         if((it == buffer_scalar::int32 && index > uint64_t(INT32_MAX)) || index >= nv)
             throw std::out_of_range("Triangle index is outside the vertex buffer");
         triangles[i][corner]=points[size_t(index)];
