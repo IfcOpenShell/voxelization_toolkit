@@ -12,6 +12,48 @@ beforeAll(async()=>{ toolkit=await initVoxelization({voxelSize:.25,chunkSize:4})
 afterEach(()=>{ for(const value of owned) value.dispose(); owned=[]; expect(toolkit.liveHandles).toBe(0); });
 
 describe('compiled WASM command registry',()=>{
+  it('bulk integer values preserve order, zero padding, scalar reads and ownership',()=>{
+    const source=cube(),coordinates=new Int32Array([8,10,10,10,10,10,-2147483648,0,0]);
+    for(const type of ['bit','uint8','uint32']) {
+      const grid=type==='bit'?source:cube({type});
+      const values=grid.valuesAt(coordinates);
+      expect(values).toBeInstanceOf(Uint32Array);
+      for(let i=0;i<values.length;i++) expect(values[i]).toBe(Number(grid.get(...coordinates.subarray(i*3,i*3+3)) || 0));
+      expect(grid.valuesAt(new Int32Array()).length).toBe(0);
+      if(grid!==source) {grid.dispose();expect(values[0]).toBe(1);}
+    }
+    expect(()=>source.valuesAt(new Int32Array([0,1]))).toThrow(/XYZ/);
+    const normals=keep(toolkit.run('normal_estimate',[source,2]));
+    expect(()=>normals.valuesAt(coordinates)).toThrow(/integer/);
+    normals.dispose();expect(()=>normals.valuesAt(coordinates)).toThrow(/disposed/);
+  });
+  it('segments a connected normal grid and bulk-reads labels in sample order',()=>{
+    const source=cube(),normals=keep(toolkit.run('normal_estimate',[source,2]));
+    const coordinates=normals.normalSamples().coordinates;
+    const segments=keep(toolkit.run('segment',[normals],{angular_tolerance:3.14,max_curvature:1,connectedness:26}));
+    expect(segments.count()).toBe(normals.count());
+    expect(Array.from(segments.valuesAt(coordinates))).toEqual(Array(normals.count()).fill(1));
+    const excluded=keep(toolkit.run('segment',[normals],{max_curvature:-1}));
+    expect(excluded.count()).toBe(0);
+  });
+  it('bulk normal samples match scalar reads and are independent of WASM memory',()=>{
+    const source=cube();
+    const normals=keep(toolkit.run('normal_estimate',[source,2]));
+    const samples=normals.normalSamples();
+    expect(samples.coordinates.length).toBe(normals.count()*3);
+    expect(samples.normals.length).toBe(normals.count()*4);
+    for(let i=0;i<samples.coordinates.length/3;i++) {
+      expect(Array.from(samples.normals.subarray(i*4,i*4+4))).toEqual(normals.get(...samples.coordinates.subarray(i*3,i*3+3)));
+    }
+    normals.dispose();
+    expect(samples.normals.every(Number.isFinite)).toBe(true);
+    expect(()=>source.normalSamples()).toThrow(/normal\/curvature/);
+    expect(()=>normals.normalSamples()).toThrow(/disposed/);
+    const zeros=keep(toolkit.run('constant_like',[source,0]));
+    const empty=keep(toolkit.run('normal_estimate',[zeros,2]));
+    expect(empty.normalSamples().coordinates.length).toBe(0);
+    expect(empty.normalSamples().normals.length).toBe(0);
+  });
   it('contains voxel commands and excludes IFC support',()=>{
     const names=Object.keys(toolkit.commands());
     for(const name of ['voxelize_indexed','hierarchical_traversal_indexed','copy','union','count','traverse','normal_estimate','free']) expect(names).toContain(name);

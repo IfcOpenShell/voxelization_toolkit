@@ -5,6 +5,8 @@
 #include <functional>
 #include <memory>
 #include <Eigen/Dense>
+#include "normal_estimation.h"
+#include "segmentation.h"
 
 #ifdef WITH_IFC
 #include <ifcgeom/iterator.h>
@@ -2604,111 +2606,14 @@ public:
 template <typename Storage = chunked_voxel_storage>
 class op_normal_estimate : public voxel_operation {
 public:
-	const std::vector<argument_spec>& arg_names() const {
-		static std::vector<argument_spec> nm_ = { { true, "input", "voxels" }, { true, "max_depth", "integer"} };
-		return nm_;
-	}
-	symbol_value invoke(const scope_map& scope) const {
-		static normal_and_curvature_t fmt;
-		normal_and_curvature<int16_t> v;
-
-		auto voxels = scope.get_value<Storage*>("input");
-		auto result = voxels->empty_copy_as(&fmt);
-
-		const int max_depth = scope.get_value<int>("max_depth");
-
-		// scoped lock around setting result values
-		auto result_set = [result](const vec_n<3>& ijk, normal_and_curvature<int16_t>* v) {
-			static std::mutex m;
-			std::lock_guard<std::mutex> lock{ m };
-			result->Set(ijk, v);
-		};
-
-		// lambda wrapper around the 3-dim loop to
-		// either call directly or invoke from worker
-		// threads. In the last case the z-coord
-		// of the voxel will be used to skip processing
-		// within a thread based on the modelo with the
-		// thread count.
-		auto process = [
-			&result_set, voxels, max_depth
-		](const boost::optional<size_t>& num_threads = boost::none, const boost::optional<size_t>& thread_id = boost::none)
-		{
-			uint32_t u32;
-			normal_and_curvature<int16_t> v;
-
-			std::vector<float> coords;
-			auto box_dim = 1 + max_depth * 2;
-			coords.reserve(box_dim * box_dim * box_dim);
-
-			for (auto it = voxels->begin(); it != voxels->end(); ++it) {
-				if (num_threads && thread_id && ((*it).template get<2>() % *num_threads) != *thread_id) {
-					continue;
-				}
-
-				visitor<26> vis;
-				vis.max_depth = max_depth;
-
-				coords.clear();
-
-				vis([&coords](const tagged_index& pos) {
-					if (pos.which == tagged_index::VOXEL) {
-						coords.push_back(pos.pos.get(0));
-						coords.push_back(pos.pos.get(1));
-						coords.push_back(pos.pos.get(2));
-					} else {
-						throw std::runtime_error("Unexpected");
-					}
-				}, voxels, *it);
-
-				Eigen::MatrixXf points = Eigen::Map<Eigen::MatrixXf>(coords.data(), 3, coords.size() / 3).transpose();
-
-				// Eigen::RowVector3f it_as_vec((*it).get(0), (*it).get(1), (*it).get(2));
-				// Eigen::MatrixXf centered = points.rowwise() - it_as_vec;
-
-				Eigen::MatrixXf centered = points.rowwise() - points.colwise().mean();
-				Eigen::MatrixXf cov = centered.adjoint() * centered;
-				Eigen::SelfAdjointEigenSolver<Eigen::MatrixXf> eig(cov);
-
-				auto vec = eig.eigenvectors().col(0);
-				auto norm = vec.normalized();
-				auto curv = eig.eigenvalues().col(0).value() / eig.eigenvalues().sum();
-
-				v.nxyz_curv = {
-					(int16_t)(norm.x() * (float)(std::numeric_limits<int16_t>::max() - 1)),
-					(int16_t)(norm.y() * (float)(std::numeric_limits<int16_t>::max() - 1)),
-					(int16_t)(norm.z() * (float)(std::numeric_limits<int16_t>::max() - 1)),
-					(int16_t)(curv * (float)(std::numeric_limits<int16_t>::max() - 1))
-				};
-
-				result_set(*it, &v);
-			}
-		};
-
-		boost::optional<size_t> threads;
-		if (scope.has("THREADS")) {
-			int t = scope.get_value<int>("THREADS");
-			if (t > 1) {
-				threads = (size_t)t;
-			}
-		}
-		if (threads) {
-			std::vector<std::thread> ts;
-			ts.reserve(*threads);
-			for (size_t i = 0; i < *threads; ++i) {
-				ts.emplace_back(std::thread([&process, threads, i]() {
-					process(threads, i);
-				}));
-			}
-			for (auto jt = ts.begin(); jt != ts.end(); ++jt) {
-				jt->join();
-			}
-		} else {
-			process();
-		}
-
-		return result;
-	}
+    const std::vector<argument_spec>& arg_names() const {
+        static std::vector<argument_spec> names = {{true, "input", "voxels"}, {true, "max_depth", "integer"}};
+        return names;
+    }
+    symbol_value invoke(const scope_map& scope) const {
+        return voxel_normals::estimate(scope.get_value<Storage*>("input"),
+            scope.get_value<int>("max_depth"), std::max(1, scope.get_value_or<int>("THREADS", 1))).release();
+    }
 };
 
 template <typename Storage = chunked_voxel_storage>
@@ -3058,124 +2963,19 @@ public:
 	}
 };
 
-namespace {
-	class check_curvature_and_normal_deviation {
-	private:
-		chunked_voxel_storage* voxels_;
-		normal_and_curvature<float> seed_data_float_;
-		double angular_tolerance_, max_curvature_;
-
-	public:
-		check_curvature_and_normal_deviation(chunked_voxel_storage* voxels, const vec_n<3, size_t>& seed, double angular_tolerance, double max_curvature)
-			: voxels_(voxels)
-			, angular_tolerance_(angular_tolerance)
-			, max_curvature_(max_curvature)
-		{
-			normal_and_curvature<int16_t> seed_data;
-			voxels->Get(seed, &seed_data);
-			seed_data_float_ = seed_data.convert<float>();
-		}
-
-		inline bool operator()(const vec_n<3, size_t>& pos) {
-			normal_and_curvature<int16_t> data;
-			voxels_->Get(pos, &data);
-			auto data_float = data.convert<float>();
-
-			if (data_float.curvature() > max_curvature_) {
-				return false;
-			}
-			
-			Eigen::Map<Eigen::Vector3f> v0(seed_data_float_.nxyz_curv.data());
-			Eigen::Map<Eigen::Vector3f> v1(data_float.nxyz_curv.data());
-
-			double angle = std::acos(std::abs(v0.dot(v1)));
-
-			if (angle > angular_tolerance_) {
-				return false;
-			}
-
-			return true;
-		}
-	};
-}
-
 template <typename Storage = chunked_voxel_storage>
 class op_segment : public voxel_operation {
 public:
-	const std::vector<argument_spec>& arg_names() const {
-		static std::vector<argument_spec> nm_ = { { true, "input", "voxels" }, { false, "angular_tolerance", "real" }, { false, "max_curvature", "real" }, { false, "connectedness", "integer" } };
-		return nm_;
-	}
-	symbol_value invoke(const scope_map& scope) const {
-		static bit_t bits;
-		static voxel_uint32_t uints;
-		
-		auto voxels = scope.get_value<Storage*>("input");
-		if (voxels->value_bits() != normal_and_curvature_t::size_in_bits) {
-			throw std::runtime_error("Expected normal and curvature voxel type");
-		}
-
-		const double angular_tolerance = scope.get_value_or<double>("angular_tolerance", 0.1);
-		const double max_curvature = scope.get_value_or<double>("max_curvature", 0.01);
-		
-		auto result = voxels->empty_copy_as(&uints);
-
-		auto voxels_bit = voxels->copy_as(&bits);
-
-		uint32_t component_index = 0;
-
-		// @nb connectedness defaults to 26 here for backwards compat, most other commands
-		// have 6 as the default.
-		int C = 26;
-		try {
-			C = scope.get_value<int>("connectedness");
-		} catch (scope_map::not_in_scope&) {
-			// default 26 connectedness
-		}
-
-		if (C != 6 && C != 26) {
-			throw std::runtime_error("Connectedness should be 6 or 26");
-		}
-
-		while (voxels_bit->count()) {
-			++component_index;
-
-			auto seed = std::min_element(voxels_bit->begin(), voxels_bit->end(), [&voxels](const vec_n<3, size_t>& a, const vec_n<3, size_t>& b) {
-				normal_and_curvature<int16_t> A, B;
-				voxels->Get(a, &A);
-				voxels->Get(b, &B);
-				return A.curvature() < B.curvature();
-			});
-
-			normal_and_curvature<int16_t> A;
-			voxels->Get(*seed, &A);
-
-			if (A.template convert<float>().curvature() > max_curvature) {
-				break;
-			}
-
-			check_curvature_and_normal_deviation lookup_curv(voxels, *seed, angular_tolerance, max_curvature);
-
-			visitor<6, DOF_XYZ, std::function<bool(const vec_n<3, size_t>&)>> vis6;
-			visitor<26, DOF_XYZ, std::function<bool(const vec_n<3, size_t>&)>> vis26;
-			vis6.set_postcondition(std::ref(lookup_curv));
-			vis26.set_postcondition(std::ref(lookup_curv));
-
-			auto callback = [&result, &component_index](const tagged_index& pos) {
-				result->Set(pos.pos, &component_index);
-			};
-
-			if (C == 6) {
-				vis6(callback, voxels_bit, *seed);
-			} else {
-				vis26(callback, voxels_bit, *seed);
-			}
-
-			voxels_bit->boolean_subtraction_inplace(C == 6 ? vis6.get_visited() : vis26.get_visited());
-		}
-	
-		return result;
-	}
+    const std::vector<argument_spec>& arg_names() const {
+        static std::vector<argument_spec> names = {{true, "input", "voxels"}, {false, "angular_tolerance", "real"},
+            {false, "max_curvature", "real"}, {false, "connectedness", "integer"}};
+        return names;
+    }
+    symbol_value invoke(const scope_map& scope) const {
+        return voxel_segments::segment(scope.get_value<Storage*>("input"),
+            scope.get_value_or<double>("angular_tolerance", .1),scope.get_value_or<double>("max_curvature", .01),
+            scope.get_value_or<int>("connectedness", 26)).release();
+    }
 };
 
 template <typename Storage = chunked_voxel_storage>

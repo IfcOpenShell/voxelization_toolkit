@@ -20,6 +20,40 @@ class WasmValue {
   }
 }
 export class VoxelGrid extends WasmValue {
+  /** Integer-grid values at packed global Int32 XYZ coordinates. Owned copy. */
+  valuesAt(coordinates) {
+    const value=states.get(this); const {id}=state(this,value.owner);
+    if (!(coordinates instanceof Int32Array) || coordinates.length%3) throw new TypeError('valuesAt expects packed Int32 XYZ coordinates');
+    const snapshot=coordinates.slice(), n=snapshot.length/3, bytes=n*16;
+    if (!Number.isSafeInteger(bytes) || bytes>0x7fffffff) throw new RangeError('Value readback exceeds the WASM buffer address range');
+    const owner=value.owner,module=owner.module;
+    const pointer=module._malloc(Math.max(4,bytes));
+    if (!pointer) throw new Error('Value readback allocation failed');
+    try {
+      module.HEAPU8.set(new Uint8Array(snapshot.buffer),pointer);
+      owner.json(module._voxec_grid_values_at(id,pointer,pointer+n*12,n));
+      return new Uint32Array(module.HEAPU8.buffer,pointer+n*12,n).slice();
+    } finally {module._free(pointer);}
+  }
+  /** Bulk global indices and decoded normal/curvature values. Owned JS copies. */
+  normalSamples() {
+    const value = states.get(this); const { id } = state(this, value.owner);
+    const owner = value.owner, module = owner.module;
+    const info = this.info();
+    if (info.valueBits !== 64) throw new TypeError('normalSamples requires a normal/curvature grid');
+    const n = info.count;
+    const bytes = n * 28;
+    if (!Number.isSafeInteger(bytes) || bytes > 0x7fffffff) throw new RangeError('Normal readback exceeds the WASM buffer address range');
+    const pointer = module._malloc(Math.max(4, bytes));
+    if (!pointer) throw new Error('Normal readback allocation failed');
+    try {
+      const count = owner.json(module._voxec_grid_normal_samples(id, pointer, pointer + n*12, n));
+      return {
+        coordinates: new Int32Array(module.HEAPU8.buffer, pointer, count*3).slice(),
+        normals: new Float32Array(module.HEAPU8.buffer, pointer+n*12, count*4).slice(),
+      };
+    } finally { module._free(pointer); }
+  }
   info() {
     const value = states.get(this); const { id } = state(this, value.owner);
     return value.owner.json(value.owner.module._voxec_grid_info(id));

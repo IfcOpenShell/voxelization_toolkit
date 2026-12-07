@@ -9,6 +9,10 @@ export class VoxelGrid {
   readonly disposed: boolean;
   info(): GridInfo;
   count(): number;
+  /** Bulk normal-grid readback. Coordinates are global voxel indices; 4 floats per sample (nx,ny,nz,curvature). */
+  normalSamples(): { coordinates: Int32Array; normals: Float32Array };
+  /** Packed global Int32 XYZ queries on a bit/uint8/uint32 grid. Out-of-domain values are zero. */
+  valuesAt(coordinates: Int32Array): Uint32Array;
   /** Global chunk coordinates (offset by info().gridOffset). Includes allocated zero chunks. */
   hasChunk(x: number, y: number, z: number): boolean;
   /** Global voxel-grid coordinates, matching the Python wrapper. */

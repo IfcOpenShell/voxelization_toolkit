@@ -212,4 +212,48 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_grid_get(uint32_t id,int x,int y,int z) {
         return json::array({decoded.nxyz_curv[0],decoded.nxyz_curv[1],decoded.nxyz_curv[2],decoded.nxyz_curv[3]});
     });
 }
+// Bulk normal readback avoids one JSON allocation and JS/WASM transition per
+// voxel. Coordinates are global voxel indices; normals include curvature.
+EMSCRIPTEN_KEEPALIVE const char* voxec_grid_normal_samples(uint32_t id,int32_t* coordinates,float* normals,size_t capacity) {
+    return protect([&]() -> json {
+        auto& value=grid(id);
+        if(value.value_bits()!=64) throw std::invalid_argument("normalSamples requires a normal/curvature grid");
+        if(capacity < value.count()) throw std::invalid_argument("Sample buffer is too small");
+        if(capacity && (!coordinates || !normals)) throw std::invalid_argument("Null sample buffer");
+        const auto offset=value.grid_offset().as<int64_t>()*int64_t(value.chunk_size());
+        size_t count=0;
+        for(const auto& index:value) {
+            const auto global=index.as<int64_t>()+offset;
+            for(size_t a=0;a<3;++a) {
+                if(global.get(a)<INT32_MIN || global.get(a)>INT32_MAX) throw std::out_of_range("Sample coordinate exceeds int32");
+                coordinates[count*3+a]=int32_t(global.get(a));
+            }
+            normal_and_curvature_t::storage_type packed;
+            value.Get(index,&packed);
+            const auto decoded=packed.convert<float>();
+            std::copy(decoded.nxyz_curv.begin(),decoded.nxyz_curv.end(),normals+count*4);
+            ++count;
+        }
+        return count;
+    });
+}
+EMSCRIPTEN_KEEPALIVE const char* voxec_grid_values_at(uint32_t id,const int32_t* coordinates,uint32_t* values,size_t count) {
+    return protect([&]() -> json {
+        auto& value=grid(id);
+        const auto bits=value.value_bits();
+        if(bits!=1 && bits!=8 && bits!=32) throw std::invalid_argument("valuesAt requires a bit or integer grid");
+        if(count && (!coordinates || !values)) throw std::invalid_argument("Null coordinate/value buffer");
+        const auto offset=value.grid_offset().as<int64_t>()*int64_t(value.chunk_size());
+        for(size_t i=0;i<count;++i) {
+            const auto local=make_vec<int64_t>(coordinates[i*3],coordinates[i*3+1],coordinates[i*3+2])-offset;
+            values[i]=0;
+            if(!(local>=0).all() || !(local.as<size_t>()<value.extents()).all()) continue;
+            const auto p=local.as<size_t>();
+            if(bits==1) values[i]=value.Get(p)?1U:0U;
+            else if(bits==8) {uint8_t v=0;value.Get(p,&v);values[i]=v;}
+            else value.Get(p,values+i);
+        }
+        return count;
+    });
+}
 }
