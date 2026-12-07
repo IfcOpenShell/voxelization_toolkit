@@ -7,16 +7,33 @@
     "url": "git+https://github.com/IfcOpenShell/voxelization_toolkit.git",
     "directory": "wasm"
   },
-  "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" },
-  "version": "0.5.1",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "version": "0.5.2",
   "type": "module",
-  "exports": { ".": { "types": "./src/index.d.ts", "import": "./src/index.mjs" } },
-  "files": ["src", "dist", "README.md", "LICENSE"],
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.mjs"
+    }
+  },
+  "files": [
+    "src",
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "stage": "node stage.mjs",
     "prepack": "node verify-package.mjs",
     "test": "vitest run"
   },
-  "engines": { "node": ">=24" },
-  "devDependencies": { "vitest": "5.1.2" }
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
 }
