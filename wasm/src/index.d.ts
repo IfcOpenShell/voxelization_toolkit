@@ -1,3 +1,9 @@
+export interface ProgressEvent {
+  command: string; phase: string;
+  completed: number; total: number;
+  /** Command-local fraction from zero to one. */
+  fraction: number;
+}
 export type BufferInput = ArrayBuffer | ArrayBufferView;
 export type Argument = number | string | string[] | BufferInput | VoxelGrid | null;
 export interface GridInfo {
@@ -9,7 +15,7 @@ export class VoxelGrid {
   readonly disposed: boolean;
   info(): GridInfo;
   count(): number;
-  /** Bulk normal-grid readback. Coordinates are global voxel indices; 4 floats per sample (nx,ny,nz,curvature). */
+  /** Bulk normal-grid readback. Coordinates are global voxel indices; 7 floats per sample (nx,ny,nz,curvature,linearity,planarity,scattering); legacy 64-bit grids return 4. */
   normalSamples(): { coordinates: Int32Array; normals: Float32Array };
   /** Packed global Int32 XYZ queries on a bit/uint8/uint32 grid. Out-of-domain values are zero. */
   valuesAt(coordinates: Int32Array): Uint32Array;
@@ -37,6 +43,7 @@ export interface HierarchicalTraversalOptions extends Pick<IndexedOptions,
 }
 export interface VoxelToolkit {
   readonly liveHandles: number;
+  onProgress?: (event: ProgressEvent) => void;
   commands(): Record<string, {name: string; type: string; required: boolean}[]>;
   run(name: string, args?: Argument[], kwargs?: Record<string, Argument>): number | string | string[] | VoxelGrid | undefined;
   writeFile(path: string, input: BufferInput): void;
@@ -45,6 +52,7 @@ export interface VoxelToolkit {
 }
 export function initVoxelization(options?: {
   voxelSize?: number; chunkSize?: number; wasmBinary?: Uint8Array;
+  onProgress?: (event: ProgressEvent) => void;
   locateFile?: (path: string, prefix: string) => string;
   print?: (text: string) => void; printErr?: (text: string) => void;
 }): Promise<VoxelToolkit>;

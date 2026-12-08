@@ -1958,7 +1958,13 @@ public:
 
 		uint32_t val;
 
-		auto callback = [this, output, &v26, &val, &use_value](const tagged_index& pos) {
+		const auto extent=voxels->extents();
+		voxel_progress::reporter progress("domain",double(extent.get(0))*extent.get(1)*extent.get(2));
+		double visited=0;
+		auto callback = [this, output, &v26, &val, &use_value, &progress, &visited](const tagged_index& pos) {
+			const double cs=output->chunk_size();
+			visited += pos.which == tagged_index::VOXEL ? 1. : cs*cs*cs;
+			progress.update(visited);
 			if (use_value) {
 				val = v26.depth * 10. + 1;
 				output->Set(pos.pos, &val);
@@ -1979,6 +1985,7 @@ public:
 		}
 
 		run_visitor(callback, voxels, seed);
+		progress.finish();
 
 		return output;
 	}
@@ -2052,6 +2059,55 @@ public:
     }
 };
 #endif // WITH_OCCT
+
+// Grid-native halfspace for builds without the OCCT geometry command.
+// Occupied voxel centers satisfy a*x + b*y + c*z + d <= 0.
+template <typename Storage = chunked_voxel_storage>
+class op_voxel_halfspace : public voxel_operation {
+public:
+    const std::vector<argument_spec>& arg_names() const {
+        static const std::vector<argument_spec> names{{true,"input","voxels"},
+            {true,"a","real"},{true,"b","real"},{true,"c","real"},{true,"d","real"}};
+        return names;
+    }
+    symbol_value invoke(const scope_map& scope) const {
+        auto input = scope.get_value<Storage*>("input");
+        const std::array<double,3> normal{scope.get_value<double>("a"),
+            scope.get_value<double>("b"),scope.get_value<double>("c")};
+        const double d = scope.get_value<double>("d");
+        if (!std::isfinite(d) || !std::isfinite(normal[0]) || !std::isfinite(normal[1]) ||
+            !std::isfinite(normal[2]) || (normal[0]==0 && normal[1]==0 && normal[2]==0))
+            throw std::invalid_argument("Halfspace requires a finite nonzero plane normal");
+        const bit_t format{};
+        std::unique_ptr<Storage> result(input->empty_copy_as(&format));
+        const auto cs = input->chunk_size();
+        const auto origin = input->grid_offset().template as<double>() * (double(cs)*input->voxel_size());
+        const auto chunks = input->num_chunks();
+        for (size_t z=0;z<chunks.template get<2>();++z)
+        for (size_t y=0;y<chunks.template get<1>();++y)
+        for (size_t x=0;x<chunks.template get<0>();++x) {
+            const auto chunk = make_vec<size_t>(x,y,z);
+            const auto lower = chunk * cs;
+            double minimum=d, maximum=d;
+            for (size_t axis=0;axis<3;++axis) {
+                const double lo=origin.get(axis)+(double(lower.get(axis))+.5)*input->voxel_size();
+                const double hi=lo+double(cs-1)*input->voxel_size();
+                minimum+=std::min(normal[axis]*lo,normal[axis]*hi);
+                maximum+=std::max(normal[axis]*lo,normal[axis]*hi);
+            }
+            if (minimum>0) continue;
+            if (maximum<=0) { result->create_constant(chunk,1); continue; }
+            for (size_t k=0;k<cs;++k) for (size_t j=0;j<cs;++j) for (size_t i=0;i<cs;++i) {
+                const auto point=lower+make_vec<size_t>(i,j,k);
+                double value=d;
+                for (size_t axis=0;axis<3;++axis)
+                    value+=normal[axis]*(origin.get(axis)+(double(point.get(axis))+.5)*input->voxel_size());
+                if (value<=0) result->Set(point);
+            }
+        }
+        return result.release();
+    }
+};
 
 template <typename Storage = chunked_voxel_storage>
 class op_constant_like : public voxel_operation {
@@ -2479,7 +2535,7 @@ namespace {
 	void export_csv_or_obj(int mode, chunked_voxel_storage* voxels, const std::string& filename) {
 		std::ofstream ofs(filename.c_str());
 
-		bool use_value = mode == 0 && (voxels->value_bits() == 32 || voxels->value_bits() == 64);
+		bool use_value = mode == 0 && (voxels->value_bits() == 32 || voxels->value_bits() == 112);
 
 		auto sz = voxels->voxel_size();
 		auto szl = (long)voxels->chunk_size();

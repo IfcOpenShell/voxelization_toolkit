@@ -78,7 +78,7 @@ struct voxel_uint32_t : public voxel_desc_t {
 
 template <typename T>
 struct normal_and_curvature {
-	std::array<T, 4> nxyz_curv;
+	std::array<T, 7> nxyz_curv;
 
 	normal_and_curvature() {
 		nxyz_curv.fill(0);
@@ -134,16 +134,10 @@ struct normal_and_curvature {
 	template <typename U>
 	normal_and_curvature<U> convert() const {
 		const bool remap = std::is_integral<T>::value && !std::is_integral<U>::value;
-		return remap
-			? normal_and_curvature<U>(
-				(U) nxyz_curv[0] / (std::numeric_limits<T>::max()-1),
-				(U) nxyz_curv[1] / (std::numeric_limits<T>::max()-1),
-				(U) nxyz_curv[2] / (std::numeric_limits<T>::max()-1),
-				(U) nxyz_curv[3] / (std::numeric_limits<T>::max()-1)
-			)
-			: normal_and_curvature<U>(
-				nxyz_curv[0], nxyz_curv[1], nxyz_curv[2], nxyz_curv[3]
-			);
+        normal_and_curvature<U> result;
+        for (size_t i=0;i<nxyz_curv.size();++i)
+            result.nxyz_curv[i] = remap ? U(nxyz_curv[i]) / (std::numeric_limits<T>::max()-1) : U(nxyz_curv[i]);
+        return result;
 	}
 
 	double curvature() const {

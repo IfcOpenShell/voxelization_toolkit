@@ -51,7 +51,7 @@ TEST(IndexedGeometry, TypedFormatsVolumeAndRegistry) {
         std::unique_ptr<voxel_operation_entry> command(voxel_operation_map::create("voxelize_indexed"));
         std::unique_ptr<chunked_voxel_storage> result(boost::get<chunked_voxel_storage*>(command->invoke(scope)));
         EXPECT_EQ(result->count(),98);
-        EXPECT_EQ(result->value_bits(),std::string(type)=="bit"?1:std::string(type)=="uint8"?8:std::string(type)=="uint32"?32:64);
+        EXPECT_EQ(result->value_bits(),std::string(type)=="bit"?1:std::string(type)=="uint8"?8:std::string(type)=="uint32"?32:112);
     }
     indexed_voxelization_options options; options.voxel_size=.25; options.chunk_size=4; options.padding=4; options.method="volume";
     auto result=voxelize_indexed_geometry(v,i,options);
@@ -107,10 +107,11 @@ TEST(IndexedGeometry, ExecutionModesAndOptionalCommands) {
     EXPECT_THROW(select_voxelizer("single_pass","cuda"),std::invalid_argument);
     const auto& commands=voxel_operation_map::map();
     EXPECT_EQ(commands.count("voxelize_indexed"),1);
+    EXPECT_EQ(commands.count("halfspace"),1);
 #ifdef WITH_OCCT
     EXPECT_EQ(commands.count("voxelize"),1);
 #else
-    for(const auto& name:{"voxelize","plane","halfspace","dump_surfaces","local_sweep","local_move","hierarchical_traversal"})
+    for(const auto& name:{"voxelize","plane","dump_surfaces","local_sweep","local_move","hierarchical_traversal"})
         EXPECT_EQ(commands.count(name),0) << name;
 #endif
 #ifndef WITH_IFC

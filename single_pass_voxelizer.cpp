@@ -1,3 +1,4 @@
+#include "operation_progress.h"
 #include "triangle_voxelizer.h"
 #include "indexed_geometry.h"
 #include "storage.h"
@@ -16,11 +17,14 @@ void rasterize_single_pass(const indexed_triangle_source& triangles,chunked_voxe
     triangles.for_each([&](const std::array<std::array<double, 3>, 3>& triangle) { for (const auto& vertex : triangle) for (double v : vertex)
         if (!std::isfinite(v)) throw std::invalid_argument("Triangle coordinates must be finite");
     });
+    voxel_progress::reporter progress("rasterize",triangles.size());
+    size_t processed=0;
     const size_t cs = barrier.chunk_size();
     const double size = barrier.voxel_size();
     const auto extent = barrier.extents();
     double half[3] = {size/2+epsilon,size/2+epsilon,size/2+epsilon};
     triangles.for_each([&](const std::array<std::array<double, 3>, 3>& triangle) {
+        progress.update(processed++);
         vec_n<3,size_t> lo, hi;
         bool outside = false;
         for (int a = 0; a < 3; ++a) {
@@ -52,4 +56,5 @@ void rasterize_single_pass(const indexed_triangle_source& triangles,chunked_voxe
                             }
                 }
     });
+    progress.finish();
 }

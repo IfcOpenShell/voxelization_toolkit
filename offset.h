@@ -4,6 +4,13 @@
 #include "storage.h"
 #include "edge_detect.h"
 
+namespace voxel_offset {
+// Packed one-voxel 26-neighbour dilation minus the input. Requires an owning
+// bit grid with a chunk size divisible by eight; other cases use the scalar path.
+VOXEL_API void packed(const chunked_voxel_storage&, chunked_voxel_storage&,
+                     const std::function<void(float)>&);
+}
+
 template <size_t N=1U, size_t D=3U>
 class offset : public post_process {
 private:
@@ -84,6 +91,12 @@ public:
 
 	chunked_voxel_storage * operator()(chunked_voxel_storage* storage) {
 		init_(storage);
+		if constexpr (N == 1 && D == 3) {
+			if (storage->value_bits() == 1 && !storage->base() && storage->chunk_size()%8 == 0) {
+				voxel_offset::packed(*storage,*output_,[this](float f) { progress(f); });
+				return output_;
+			}
+		}
 
 		size_t i0, i1, j0, j1, k0, k1;
 		storage->bounds()[0].tie(i0, j0, k0);
@@ -92,15 +105,21 @@ public:
 		auto extents = output_->extents().as<long>();
 		auto zero = make_vec<long>(0, 0, 0);
 
+		const long cs=storage->chunk_size();
+		const size_t chunks=(i1/cs-i0/cs+1)*(j1/cs-j0/cs+1)*(k1/cs-k0/cs+1);
+		voxel_progress::reporter chunk_progress("chunks",chunks);
+		size_t completed=0;
 		vec_n<3, size_t> ijk;
-		for (long i = i0; i <= (long)i1; ++i) {
-			progress(static_cast<float>(i - i0) / (i1 - i0));
+		for(long cx=i0/cs;cx<=long(i1)/cs;++cx)
+		for(long cy=j0/cs;cy<=long(j1)/cs;++cy)
+		for(long cz=k0/cs;cz<=long(k1)/cs;++cz) {
+		for (long i = std::max(long(i0),cx*cs); i <= std::min(long(i1),(cx+1)*cs-1); ++i) {
 
 			ijk.get(0) = i;
-			for (long j = j0; j <= (long)j1; ++j) {
+			for (long j = std::max(long(j0),cy*cs); j <= std::min(long(j1),(cy+1)*cs-1); ++j) {
 				ijk.get(1) = j;
 				bool inside = false;
-				for (long k = k0; k <= (long)k1; ++k) {
+				for (long k = std::max(long(k0),cz*cs); k <= std::min(long(k1),(cz+1)*cs-1); ++k) {
 					ijk.get(2) = k;
 
 					const vec_n<3, long> ijk = vec_n<3, long>(i, j, k);
@@ -129,6 +148,10 @@ public:
 			}
 		}
 
+		chunk_progress.update(++completed);
+		progress(static_cast<float>(completed)/chunks);
+		}
+		chunk_progress.finish();
 		progress(1.);
 
 		return output_;

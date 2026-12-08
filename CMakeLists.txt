@@ -133,9 +133,9 @@ if(MSVC)
     SET(BCRYPT_LIBRARIES "bcrypt.lib")
 ENDIF()
 
-set(LIBVOXELIZER_HEADER_FILES progress_writer.h dim3.h sweep.h shift.h collapse.h edge_detect.h fill_gaps.h offset.h polyfill.h resample.h storage.h voxel_chunk.h writer.h factory.h processor.h volume.h voxelizer.h traversal.h memoized_traversal.h lru_cache.h util.h json_logger.h)
+set(LIBVOXELIZER_HEADER_FILES operation_progress.h progress_writer.h dim3.h sweep.h shift.h collapse.h edge_detect.h fill_gaps.h offset.h polyfill.h resample.h storage.h voxel_chunk.h writer.h factory.h processor.h volume.h voxelizer.h traversal.h memoized_traversal.h lru_cache.h util.h json_logger.h)
 list(APPEND LIBVOXELIZER_HEADER_FILES voxel_triangles.h triangle_voxelizer.h voxelizer_options.h hierarchical_traversal.h backend_plugin.h binary_buffer.h indexed_geometry.h)
-set(LIBVOXELIZER_SOURCE_FILES tribox3.cpp polyfill.cpp progress_writer.cpp storage.cpp factory.cpp json_logger.cpp backend_loader.cpp triangle_voxelizer.cpp voxel_triangles.cpp hierarchical_traversal.cpp indexed_geometry.cpp)
+set(LIBVOXELIZER_SOURCE_FILES offset.cpp operation_progress.cpp tribox3.cpp polyfill.cpp progress_writer.cpp storage.cpp factory.cpp json_logger.cpp backend_loader.cpp triangle_voxelizer.cpp voxel_triangles.cpp hierarchical_traversal.cpp indexed_geometry.cpp)
 list(APPEND LIBVOXELIZER_SOURCE_FILES single_pass_voxelizer.cpp storage_arena.cpp)
 list(APPEND LIBVOXELIZER_HEADER_FILES storage_arena.h)
 if(NOT OCCT_SUPPORT)
@@ -181,7 +181,7 @@ target_include_directories(libvoxel PUBLIC
 # component targets rather than inheriting whichever subset it last requested.
 target_link_libraries(libvoxel PUBLIC ${IFC_LIBRARIES} Boost::regex Boost::program_options Boost::iostreams Boost::system ${BCRYPT_LIBRARIES} ${OCC_LIBRARIES} ${LIB_RT} ${dl} ${CMAKE_THREAD_LIBS_INIT} ${WS2_LIBRARIES})
 
-set(LIBVOXEC_HEADER_FILES voxelfile.h voxec.h)
+set(LIBVOXEC_HEADER_FILES voxelfile.h voxec.h normal_estimation.h segmentation.h)
 set(LIBVOXEC_SOURCE_FILES voxec.cpp)
 add_library(libvoxec ${VOXEL_LIBRARY_KIND} ${LIBVOXEC_HEADER_FILES} ${LIBVOXEC_SOURCE_FILES})
 set_target_properties(libvoxec PROPERTIES OUTPUT_NAME voxel_commands WINDOWS_EXPORT_ALL_SYMBOLS ON)

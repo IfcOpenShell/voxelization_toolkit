@@ -1,3 +1,4 @@
+#include "operation_progress.h"
 #include "triangle_voxelizer.h"
 #include "indexed_geometry.h"
 #include "triangle_backend.h"
@@ -81,7 +82,9 @@ void triangle_voxelizer::Convert(const indexed_triangle_source& input,
     // Sort pairs by chunk to build short, contiguous triangle lists for the fine pass.
     using pair = std::pair<size_t, int>;
     arena_vector<pair> candidates;
+    voxel_progress::reporter coarse_progress("coarse", input.size(), 0, .3);
     for (size_t t = 0; t < input.size(); ++t) {
+        coarse_progress.update(t);
         size_t lo[3], hi[3];
         bool outside = false;
         for (int a = 0; a < 3; ++a) {
@@ -125,6 +128,7 @@ void triangle_voxelizer::Convert(const indexed_triangle_source& input,
         statistics->coarse_ms = coarse_ms;
         statistics->candidate_pairs = candidates.size();
     }
+    coarse_progress.finish();
     ids.clear(); origins.clear();
     arena_vector<int> offsets{0};
     arena_vector<vec_n<3, size_t>> active;
@@ -153,7 +157,9 @@ void triangle_voxelizer::Convert(const indexed_triangle_source& input,
 
     // Bound the occupancy staging memory, including for very sparse large domains.
     // The geometry and CSR lists are unchanged across batches.
-    const size_t batch_chunks = std::max(size_t(1), size_t(32*1024*1024)/bytes_per_chunk);
+    const size_t batch_chunks = std::min(voxel_progress::current().sink ? size_t(128) : std::numeric_limits<size_t>::max(),
+        std::max(size_t(1), size_t(32*1024*1024)/bytes_per_chunk));
+    voxel_progress::reporter detailed_progress("rasterize",active.size(),.3,1);
     const auto allocation_ms = elapsed();
     if (statistics) {
         statistics->allocation_ms = allocation_ms;
@@ -172,5 +178,6 @@ void triangle_voxelizer::Convert(const indexed_triangle_source& input,
             storage.merge_chunk_occupancy(active[start+i], occupancy.data()+i*bytes_per_chunk);
         const auto import_ms = elapsed();
         if (statistics) statistics->import_ms += import_ms;
+        detailed_progress.update(start+n);
     }
 }

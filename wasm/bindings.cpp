@@ -109,6 +109,12 @@ chunked_voxel_storage& grid(uint32_t id) {
 }
 }
 
+EM_JS(int, progress_enabled, (), { return Module.voxecProgressEnabled ? 1 : 0; });
+EM_JS(void, emit_progress, (const char* command, const char* phase, double completed, double total, double fraction), {
+    if (Module.voxecProgress) Module.voxecProgress({command: UTF8ToString(command),
+        phase: UTF8ToString(phase), completed, total, fraction});
+});
+
 extern "C" {
 EMSCRIPTEN_KEEPALIVE const char* voxec_commands() {
     return protect([]{
@@ -129,6 +135,11 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_invoke(const char* request) {
         if(name=="free") throw std::invalid_argument("Release objects using dispose()");
         std::unique_ptr<voxel_operation_entry> op(voxel_operation_map::create(name));
         op->silent=true;
+        voxel_progress::scope progress_scope(name, progress_enabled() ? voxel_progress::callback([](const voxel_progress::event& e) {
+            emit_progress(e.command.c_str(),e.phase.c_str(),e.completed,e.total,e.fraction);
+        }) : voxel_progress::callback{});
+        voxel_progress::reporter command_progress("command",1);
+
         scope_map scope;
         scope.functions=nullptr;
         scope["VOXELSIZE"]=.05; scope["CHUNKSIZE"]=16; scope["THREADS"]=1;
@@ -156,7 +167,9 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_invoke(const char* request) {
         }
         for(const auto& spec:specs) if(spec.required && !scope.has(spec.name))
             throw std::invalid_argument("Missing required argument: " + spec.name);
-        return encode_result(op->invoke(scope));
+        auto result=encode_result(op->invoke(scope));
+        command_progress.finish();
+        return result;
     });
 }
 EMSCRIPTEN_KEEPALIVE uint32_t voxec_buffer_create(const void* data,size_t size,int scalar) noexcept {
@@ -209,19 +222,23 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_grid_get(uint32_t id,int x,int y,int z) {
         value.Get(index,&result);
         if(!result) return nullptr;
         auto decoded=result.convert<float>();
-        return json::array({decoded.nxyz_curv[0],decoded.nxyz_curv[1],decoded.nxyz_curv[2],decoded.nxyz_curv[3]});
+        return json(decoded.nxyz_curv);
     });
 }
 // Bulk normal readback avoids one JSON allocation and JS/WASM transition per
 // voxel. Coordinates are global voxel indices; normals include curvature.
 EMSCRIPTEN_KEEPALIVE const char* voxec_grid_normal_samples(uint32_t id,int32_t* coordinates,float* normals,size_t capacity) {
     return protect([&]() -> json {
+        voxel_progress::scope progress_scope("normal_samples",progress_enabled() ? voxel_progress::callback([](const voxel_progress::event& e) {
+            emit_progress(e.command.c_str(),e.phase.c_str(),e.completed,e.total,e.fraction);
+        }) : voxel_progress::callback{});
         auto& value=grid(id);
-        if(value.value_bits()!=64) throw std::invalid_argument("normalSamples requires a normal/curvature grid");
+        if(value.value_bits()!=112) throw std::invalid_argument("normalSamples requires a normal/curvature grid");
         if(capacity < value.count()) throw std::invalid_argument("Sample buffer is too small");
         if(capacity && (!coordinates || !normals)) throw std::invalid_argument("Null sample buffer");
         const auto offset=value.grid_offset().as<int64_t>()*int64_t(value.chunk_size());
         size_t count=0;
+        voxel_progress::reporter progress("readback",value.count());
         for(const auto& index:value) {
             const auto global=index.as<int64_t>()+offset;
             for(size_t a=0;a<3;++a) {
@@ -231,9 +248,10 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_grid_normal_samples(uint32_t id,int32_t* 
             normal_and_curvature_t::storage_type packed;
             value.Get(index,&packed);
             const auto decoded=packed.convert<float>();
-            std::copy(decoded.nxyz_curv.begin(),decoded.nxyz_curv.end(),normals+count*4);
-            ++count;
+            std::copy(decoded.nxyz_curv.begin(),decoded.nxyz_curv.end(),normals+count*7);
+            progress.update(++count);
         }
+        progress.finish();
         return count;
     });
 }
@@ -243,8 +261,13 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_grid_values_at(uint32_t id,const int32_t*
         const auto bits=value.value_bits();
         if(bits!=1 && bits!=8 && bits!=32) throw std::invalid_argument("valuesAt requires a bit or integer grid");
         if(count && (!coordinates || !values)) throw std::invalid_argument("Null coordinate/value buffer");
+        voxel_progress::scope progress_scope("values_at",progress_enabled() ? voxel_progress::callback([](const voxel_progress::event& e) {
+            emit_progress(e.command.c_str(),e.phase.c_str(),e.completed,e.total,e.fraction);
+        }) : voxel_progress::callback{});
+        voxel_progress::reporter progress("readback",count);
         const auto offset=value.grid_offset().as<int64_t>()*int64_t(value.chunk_size());
         for(size_t i=0;i<count;++i) {
+            progress.update(i);
             const auto local=make_vec<int64_t>(coordinates[i*3],coordinates[i*3+1],coordinates[i*3+2])-offset;
             values[i]=0;
             if(!(local>=0).all() || !(local.as<size_t>()<value.extents()).all()) continue;
@@ -253,6 +276,7 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_grid_values_at(uint32_t id,const int32_t*
             else if(bits==8) {uint8_t v=0;value.Get(p,&v);values[i]=v;}
             else value.Get(p,values+i);
         }
+        progress.finish();
         return count;
     });
 }

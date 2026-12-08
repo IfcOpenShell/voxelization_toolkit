@@ -1,5 +1,6 @@
 #ifndef VOXEL_STORAGE_H
 #define VOXEL_STORAGE_H
+#include "operation_progress.h"
 
 #include "voxel_chunk.h"
 
@@ -95,7 +96,7 @@ private:
     chunked_voxel_storage* base_ = nullptr;
     void initialize_chunks() {
         if (!chunk_size_ || d_ <= 0) throw std::invalid_argument("Invalid voxel or chunk size");
-        if (format_.bits != 1 && format_.bits != 8 && format_.bits != 32 && format_.bits != 64)
+        if (format_.bits != 1 && format_.bits != 8 && format_.bits != 32 && format_.bits != 112)
             throw std::invalid_argument("Unsupported voxel format");
         if (total_nchunks_ > owned_chunks_.max_size()) throw std::length_error("Chunk directory too large");
         owned_chunks_.resize(total_nchunks_, nullptr);
@@ -169,7 +170,11 @@ public:
 	chunked_voxel_storage* inverted(void* location = nullptr) const {
 		auto zero = make_vec<size_t>(0U, 0U, 0U);
 		chunked_voxel_storage* n = empty_copy();
+		const auto nc=num_chunks();
+		voxel_progress::reporter progress("chunks",double(nc.get(0))*nc.get(1)*nc.get(2));
+		size_t completed=0;
 		BEGIN_LOOP2(zero, num_chunks())
+			progress.update(completed++);
 			chunk_status Sa = get_chunk_status_local(this, ijk);
 			voxel_chunk* to_delete = nullptr;
 			voxel_chunk* inv;
@@ -189,6 +194,7 @@ public:
 			delete to_delete;
 		END_LOOP
 
+		progress.finish();
 		return n;
 	}
 
@@ -215,7 +221,11 @@ private:
 			n = new_with_size(left, (right - left).as<size_t>());
 		}
 
+		const auto nc=right-left;
+		voxel_progress::reporter progress("chunks",double(nc.get(0))*nc.get(1)*nc.get(2));
+		size_t completed=0;
 		BEGIN_LOOP2(left, right)
+			progress.update(completed++);
 			chunk_status Sa = get_chunk_status(this, ijk);
 			chunk_status Sb = get_chunk_status(other, ijk);
 
@@ -302,6 +312,7 @@ private:
 			
 		END_LOOP;
 
+		progress.finish();
 		return n;
 	}
 
@@ -569,7 +580,7 @@ public:
             case 1: c = new continuous_voxel_storage<bit_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); break;
             case 8: c = new continuous_voxel_storage<voxel_uint8_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); break;
             case 32: c = new continuous_voxel_storage<voxel_uint32_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); break;
-            case 64: c = new continuous_voxel_storage<normal_and_curvature_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); break;
+            case 112: c = new continuous_voxel_storage<normal_and_curvature_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); break;
 
             default: throw std::runtime_error("Unsupported voxel format");
             }
@@ -589,7 +600,7 @@ public:
         case 1: static_cast<continuous_voxel_storage<bit_t>*>(c)->merge_occupancy(mask); break;
         case 8: static_cast<continuous_voxel_storage<voxel_uint8_t>*>(c)->merge_occupancy(mask); break;
         case 32: static_cast<continuous_voxel_storage<voxel_uint32_t>*>(c)->merge_occupancy(mask); break;
-        case 64: static_cast<continuous_voxel_storage<normal_and_curvature_t>*>(c)->merge_occupancy(mask); break;
+        case 112: static_cast<continuous_voxel_storage<normal_and_curvature_t>*>(c)->merge_occupancy(mask); break;
         }
     }
 
@@ -736,7 +747,7 @@ public:
         case 1: set_chunk(c, new constant_voxel_storage<bit_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); break;
         case 8: set_chunk(c, new constant_voxel_storage<voxel_uint8_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); break;
         case 32: set_chunk(c, new constant_voxel_storage<voxel_uint32_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); break;
-        case 64: set_chunk(c, new constant_voxel_storage<normal_and_curvature_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); break;
+        case 112: set_chunk(c, new constant_voxel_storage<normal_and_curvature_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); break;
         default: throw std::runtime_error("Unsupported voxel format");
         }
     }
@@ -761,7 +772,7 @@ public:
         case 1: return create_plane<bit_t>(c, axis, offset);
         case 8: return create_plane<voxel_uint8_t>(c, axis, offset);
         case 32: return create_plane<voxel_uint32_t>(c, axis, offset);
-        case 64: return create_plane<normal_and_curvature_t>(c, axis, offset);
+        case 112: return create_plane<normal_and_curvature_t>(c, axis, offset);
         default: throw std::runtime_error("Unsupported voxel format");
         }
     }

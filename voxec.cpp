@@ -68,6 +68,8 @@ voxel_operation_map::map_t& voxel_operation_map::map() {
 #endif
 #ifdef WITH_OCCT
 		m.insert(std::make_pair(std::string("halfspace"), &instantiate<op_plane<1>>));
+#else
+        m.insert(std::make_pair(std::string("halfspace"), &instantiate<op_voxel_halfspace<chunked_voxel_storage>>));
 #endif
 		m.insert(std::make_pair(std::string("mesh"), &instantiate<op_mesh<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("export_csv"), &instantiate<op_export_csv<>>));

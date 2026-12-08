@@ -1,5 +1,6 @@
 import { beforeAll, afterEach, describe, expect, it } from 'vitest';
 import { initVoxelization, VoxelGrid } from '../src/index.mjs';
+import { voxelPipeline, segmentNormals } from '../../examples/browser-ifc/src/pipeline.mjs';
 
 const points=[2.2,2.2,2.2, 3.2,2.2,2.2, 3.2,3.2,2.2, 2.2,3.2,2.2,
   2.2,2.2,3.2, 3.2,2.2,3.2, 3.2,3.2,3.2, 2.2,3.2,3.2];
@@ -12,6 +13,99 @@ beforeAll(async()=>{ toolkit=await initVoxelization({voxelSize:.25,chunkSize:4})
 afterEach(()=>{ for(const value of owned) value.dispose(); owned=[]; expect(toolkit.liveHandles).toBe(0); });
 
 describe('compiled WASM command registry',()=>{
+  it('packed offset matches an independent neighbourhood reference across chunk boundaries',async()=>{
+    for(const chunkSize of [8,16,24]) {
+      const instance=await initVoxelization({chunkSize,voxelSize:.25});
+      let source,result;
+      try {
+        source=instance.run('voxelize_indexed',[new Float32Array(points),new Uint32Array(faces)]);
+        const info=source.info(),expected=new Set();
+        for(let x=0;x<info.extents[0];x++) for(let y=0;y<info.extents[1];y++) for(let z=0;z<info.extents[2];z++) {
+          const p=[x,y,z].map((v,a)=>v+info.gridOffset[a]*chunkSize);
+          if(!source.get(...p)) continue;
+          for(let dx=-1;dx<=1;dx++) for(let dy=-1;dy<=1;dy++) for(let dz=-1;dz<=1;dz++) {
+            const q=[p[0]+dx,p[1]+dy,p[2]+dz];
+            if(q.some((v,a)=>v<info.gridOffset[a]*chunkSize || v>=info.gridOffset[a]*chunkSize+info.extents[a])) continue;
+            if(!source.get(...q)) expected.add(q.join(','));
+          }
+        }
+        const events=[];
+        instance.onProgress=e=>events.push(e);
+        result=instance.run('offset',[source]);
+        instance.onProgress=undefined;
+        expect(result.count()).toBe(expected.size);
+        for(const p of expected) expect(result.get(...p.split(',').map(Number))).toBe(true);
+        expect(events.some(e=>e.phase==='chunks')).toBe(true);
+      } finally {result?.dispose();source?.dispose();}
+      expect(instance.liveHandles).toBe(0);
+    }
+  });
+  it('combines live command fractions for the pipeline, optional bins, and segmentation',()=>{
+    const native=[];
+    const observer=event=>native.push(event);
+    toolkit.onProgress=observer;
+    const verify=(fractions)=>{
+      expect(fractions[0]).toBe(0);
+      expect(fractions.at(-1)).toBe(1);
+      for(let i=1;i<fractions.length;i++) expect(fractions[i]).toBeGreaterThanOrEqual(fractions[i-1]);
+    };
+    try {
+      const cutter=new Float64Array(points.map((v,i)=>v+(i%3===0 ? .8 : 0)));
+      for(const subtractionBins of [[],[{name:'test cutter',vertices:cutter,indices:new Uint32Array(faces)}]]) {
+        const fractions=[];
+        const data=voxelPipeline(toolkit,new Float64Array(points),new Uint32Array(faces),
+          {voxelSize:.25,normalDepth:2,subtractionBins},(_,fraction)=>fractions.push(fraction));
+        owned.push(data.normalGrid);
+        verify(fractions);
+        expect(toolkit.onProgress).toBe(observer);
+        const segmented=[];
+        segmentNormals(toolkit,data.normalGrid,data.coordinates,{angle:15,curvature:.03},{},
+          (_,fraction)=>segmented.push(fraction));
+        verify(segmented);
+        expect(toolkit.onProgress).toBe(observer);
+      }
+      expect(native.some(e=>e.command==='subtract' && e.phase==='chunks')).toBe(true);
+      expect(()=>voxelPipeline(toolkit,new Float64Array(),new Uint32Array(),{},()=>{})).toThrow();
+      expect(toolkit.onProgress).toBe(observer);
+    } finally { toolkit.onProgress=undefined; }
+  });
+  it('reports bounded, monotonic command progress and survives failed commands',()=>{
+    const events=[];
+    toolkit.onProgress=event=>events.push(event);
+    const check=(name,fn)=>{
+      events.length=0;
+      const result=fn();
+      const samples=events.filter(e=>e.command===name);
+      expect(samples.length).toBeGreaterThan(1);
+      expect(samples[0].fraction).toBe(0);
+      expect(samples.at(-1).fraction).toBe(1);
+      for(let i=0;i<samples.length;i++) {
+        expect(samples[i].fraction).toBeGreaterThanOrEqual(i ? samples[i-1].fraction : 0);
+        expect(samples[i].fraction).toBeLessThanOrEqual(1);
+        expect(samples[i].completed).toBeLessThanOrEqual(samples[i].total);
+      }
+      return result;
+    };
+    try {
+      const source=check('voxelize_indexed',()=>cube());
+      expect(events.some(e=>e.phase==='coarse' && e.fraction===.3)).toBe(true);
+      check('voxelize_indexed',()=>cube({execution_mode:'single_pass'}));
+      const seed=keep(toolkit.run('constant_like',[source,0]));
+      toolkit.run('set',source.info().origin.map(v=>v+.03),{input:seed}).dispose();
+      check('traverse',()=>keep(toolkit.run('traverse',[source,seed])));
+      const offset=check('offset',()=>keep(toolkit.run('offset',[source])));
+      check('invert',()=>keep(toolkit.run('invert',[source])));
+      check('intersect',()=>keep(toolkit.run('intersect',[source,offset])));
+      const normals=check('normal_estimate',()=>keep(toolkit.run('normal_estimate',[source,2])));
+      const {coordinates}=check('normal_samples',()=>normals.normalSamples());
+      const labels=check('segment',()=>keep(toolkit.run('segment',[normals])));
+      check('values_at',()=>labels.valuesAt(coordinates));
+      events.length=0;
+      expect(()=>toolkit.run('normal_estimate',[source,-1])).toThrow();
+      expect(events.some(e=>e.fraction===1)).toBe(false);
+      check('count',()=>source.count());
+    } finally { toolkit.onProgress=undefined; }
+  });
   it('bulk integer values preserve order, zero padding, scalar reads and ownership',()=>{
     const source=cube(),coordinates=new Int32Array([8,10,10,10,10,10,-2147483648,0,0]);
     for(const type of ['bit','uint8','uint32']) {
@@ -41,9 +135,9 @@ describe('compiled WASM command registry',()=>{
     const normals=keep(toolkit.run('normal_estimate',[source,2]));
     const samples=normals.normalSamples();
     expect(samples.coordinates.length).toBe(normals.count()*3);
-    expect(samples.normals.length).toBe(normals.count()*4);
+    expect(samples.normals.length).toBe(normals.count()*7);
     for(let i=0;i<samples.coordinates.length/3;i++) {
-      expect(Array.from(samples.normals.subarray(i*4,i*4+4))).toEqual(normals.get(...samples.coordinates.subarray(i*3,i*3+3)));
+      expect(Array.from(samples.normals.subarray(i*7,i*7+7))).toEqual(normals.get(...samples.coordinates.subarray(i*3,i*3+3)));
     }
     normals.dispose();
     expect(samples.normals.every(Number.isFinite)).toBe(true);
@@ -56,8 +150,8 @@ describe('compiled WASM command registry',()=>{
   });
   it('contains voxel commands and excludes IFC support',()=>{
     const names=Object.keys(toolkit.commands());
-    for(const name of ['voxelize_indexed','hierarchical_traversal_indexed','copy','union','count','traverse','normal_estimate','free']) expect(names).toContain(name);
-    for(const name of ['parse','create_geometry','export_ifc','filter_properties','voxelize','plane','halfspace','dump_surfaces','local_move','local_sweep','hierarchical_traversal']) expect(names).not.toContain(name);
+    for(const name of ['voxelize_indexed','hierarchical_traversal_indexed','halfspace','copy','union','count','traverse','normal_estimate','free']) expect(names).toContain(name);
+    for(const name of ['parse','create_geometry','export_ifc','filter_properties','voxelize','plane','dump_surfaces','local_move','local_sweep','hierarchical_traversal']) expect(names).not.toContain(name);
     expect(toolkit.commands().voxelize_indexed[0]).toEqual({name:'vertices',type:'buffer',required:true});
   });
   it('voxelizes Float32/UInt32 indexed geometry through the real kernel',()=>{
@@ -176,7 +270,7 @@ describe('compiled WASM command registry',()=>{
   });
   it('fills volume and supports the runtime value formats',()=>{
     for(const execution_mode of ['single_pass','two_pass']) {
-    for(const [type,bits] of [['bit',1],['uint8',8],['uint32',32],['normal_curvature',64]]) {
+    for(const [type,bits] of [['bit',1],['uint8',8],['uint32',32],['normal_curvature',112]]) {
       const grid=cube({type,execution_mode}); expect(grid.info().valueBits).toBe(bits); expect(grid.count()).toBe(98);
     }
     const volume=cube({method:'volume',execution_mode}); expect(volume.count()).toBe(125); expect(volume.get(10,10,10)).toBe(true);

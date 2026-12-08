@@ -2,6 +2,7 @@
 
 #ifndef VOXEL_SEGMENTATION_H
 #define VOXEL_SEGMENTATION_H
+#include "operation_progress.h"
 #include "storage.h"
 #include <Eigen/Core>
 #include <algorithm>
@@ -58,12 +59,16 @@ inline bool within_angle(const normal_and_curvature<float>& seed,const packed_no
 }
 
 inline std::unique_ptr<chunked_voxel_storage> segment(chunked_voxel_storage* grid,double angle=.1,double maximum=.01,int connectedness=26) {
-    if(grid->value_bits()!=64) throw std::invalid_argument("Expected normal and curvature voxel type");
+    if(grid->value_bits()!=112) throw std::invalid_argument("Expected normal and curvature voxel type");
     if(connectedness!=6 && connectedness!=26) throw std::invalid_argument("Connectedness should be 6 or 26");
     if(!std::isfinite(angle) || angle<0 || !std::isfinite(maximum)) throw std::invalid_argument("Segmentation tolerances must be finite and angle nonnegative");
     const int cutoff=curvature_cutoff(maximum);
+    voxel_progress::reporter preparation("seeds",1,0,.1);
     const auto seeds=gather_seeds(grid,cutoff);
     const auto order=seed_order(seeds);
+    preparation.finish();
+    voxel_progress::reporter progress("region_growth",seeds.size(),.1,1);
+    size_t completed=0;
     voxel_uint32_t format;
     std::unique_ptr<chunked_voxel_storage> result(grid->empty_copy_as(&format));
     const auto extents=grid->extents();
@@ -84,6 +89,7 @@ inline std::unique_ptr<chunked_voxel_storage> segment(chunked_voxel_storage* gri
         // Claim accepted cells at enqueue time. Each claimed cell is expanded
         // once; rejected cells remain available to another segment's seed.
         for(size_t head=0;head<queue.size();++head) {
+            progress.update(++completed);
             const auto p=queue[head];
             for(int dx=-1;dx<=1;++dx) for(int dy=-1;dy<=1;++dy) for(int dz=-1;dz<=1;++dz) {
                 const int axes=(dx!=0)+(dy!=0)+(dz!=0);
@@ -98,6 +104,7 @@ inline std::unique_ptr<chunked_voxel_storage> segment(chunked_voxel_storage* gri
             }
         }
     }
+    progress.finish();
     return result;
 }
 }

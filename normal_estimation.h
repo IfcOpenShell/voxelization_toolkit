@@ -2,10 +2,12 @@
 
 #ifndef VOXEL_NORMAL_ESTIMATION_H
 #define VOXEL_NORMAL_ESTIMATION_H
+#include "operation_progress.h"
 
 #include "traversal.h"
 #include <Eigen/Eigenvalues>
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -41,7 +43,13 @@ struct moments {
         if (eig.info() != Eigen::Success) return result;
         const auto n = eig.eigenvectors().col(0).normalized();
         const double curvature = std::clamp(eig.eigenvalues()[0] / trace, 0., 1.);
-        result.nxyz_curv = {int16_t(n.x()*32766),int16_t(n.y()*32766),int16_t(n.z()*32766),int16_t(curvature*32766)};
+        // Eigen returns ascending eigenvalues: lambda1 >= lambda2 >= lambda3.
+        const double l1 = std::max(0., eig.eigenvalues()[2]);
+        const double l2 = std::clamp(eig.eigenvalues()[1], 0., l1);
+        const double l3 = std::clamp(eig.eigenvalues()[0], 0., l2);
+        const auto pack = [](double value) { return int16_t(std::clamp(value,0.,1.)*32766); };
+        result.nxyz_curv = {int16_t(n.x()*32766),int16_t(n.y()*32766),int16_t(n.z()*32766),pack(curvature),
+            pack(l1>0 ? (l1-l2)/l1 : 0), pack(l1>0 ? (l2-l3)/l1 : 0), pack(l1>0 ? l3/l1 : 0)};
         return result;
     }
 };
@@ -124,9 +132,11 @@ inline std::unique_ptr<chunked_voxel_storage> estimate(chunked_voxel_storage* gr
     auto compute = [&](const vec_n<3,size_t>& seed,local_neighbourhood& scratch) {
         return (depth<=16 ? scratch.gather(grid,seed) : visitor_moments(grid,seed,depth)).normal();
     };
+    voxel_progress::reporter progress("normals",grid->count());
     if(threads==1) {
+        size_t completed=0;
         local_neighbourhood scratch(std::min(depth,16));
-        for(const auto seed:*grid) { auto value=compute(seed,scratch); result->Set(seed,&value); }
+        for(const auto seed:*grid) { auto value=compute(seed,scratch); result->Set(seed,&value); progress.update(++completed); }
     } else {
         // Workers only read input and write disjoint output-array elements.
         // Commit grid writes serially: Set may allocate chunks/update bounds.
@@ -136,13 +146,18 @@ inline std::unique_ptr<chunked_voxel_storage> estimate(chunked_voxel_storage* gr
         std::vector<packed_normal> values(seeds.size());
         const size_t workers=std::min(size_t(threads),seeds.size());
         std::vector<std::thread> pool;
+        std::atomic<size_t> completed{0};
         for(size_t t=0;t<workers;++t) pool.emplace_back([&,t] {
             local_neighbourhood scratch(std::min(depth,16));
-            for(size_t i=seeds.size()*t/workers;i<seeds.size()*(t+1)/workers;++i) values[i]=compute(seeds[i],scratch);
+            for(size_t i=seeds.size()*t/workers;i<seeds.size()*(t+1)/workers;++i) {
+                values[i]=compute(seeds[i],scratch);
+                if((i-seeds.size()*t/workers+1)%256==0) progress.update(completed.fetch_add(256)+256);
+            }
         });
         for(auto& thread:pool) thread.join();
         for(size_t i=0;i<seeds.size();++i) result->Set(seeds[i],&values[i]);
     }
+    progress.finish();
     return result;
 }
 }

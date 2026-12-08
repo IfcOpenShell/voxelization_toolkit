@@ -3,6 +3,7 @@ const internal = Symbol('voxec handle');
 const encoder = new TextEncoder();
 
 function state(value, owner) {
+  if (owner.notifying) throw new Error("Toolkit calls are not allowed inside onProgress");
   const result = states.get(value);
   if (!result || result.owner !== owner) throw new TypeError('Object belongs to a different WASM instance');
   if (!result.id) throw new Error('Object has been disposed');
@@ -16,6 +17,7 @@ class WasmValue {
   get disposed() { return !states.get(this).id; }
   dispose() {
     const value = states.get(this);
+    if (value.owner.notifying) throw new Error("Toolkit calls are not allowed inside onProgress");
     if (value.id) { value.owner.module._voxec_release(value.id); value.id = 0; }
   }
 }
@@ -40,9 +42,10 @@ export class VoxelGrid extends WasmValue {
     const value = states.get(this); const { id } = state(this, value.owner);
     const owner = value.owner, module = owner.module;
     const info = this.info();
-    if (info.valueBits !== 64) throw new TypeError('normalSamples requires a normal/curvature grid');
+    if (![64, 112].includes(info.valueBits)) throw new TypeError('normalSamples requires a normal/curvature grid');
     const n = info.count;
-    const bytes = n * 28;
+    const width = info.valueBits === 112 ? 7 : 4;
+    const bytes = n * (12 + width*4);
     if (!Number.isSafeInteger(bytes) || bytes > 0x7fffffff) throw new RangeError('Normal readback exceeds the WASM buffer address range');
     const pointer = module._malloc(Math.max(4, bytes));
     if (!pointer) throw new Error('Normal readback allocation failed');
@@ -50,7 +53,7 @@ export class VoxelGrid extends WasmValue {
       const count = owner.json(module._voxec_grid_normal_samples(id, pointer, pointer + n*12, n));
       return {
         coordinates: new Int32Array(module.HEAPU8.buffer, pointer, count*3).slice(),
-        normals: new Float32Array(module.HEAPU8.buffer, pointer+n*12, count*4).slice(),
+        normals: new Float32Array(module.HEAPU8.buffer, pointer+n*12, count*width).slice(),
       };
     } finally { module._free(pointer); }
   }
@@ -89,7 +92,21 @@ function bufferView(value) {
 }
 
 class Toolkit {
-  constructor(module, context) { this.module = module; this.context = context; }
+  get onProgress() { return this._onProgress; }
+  set onProgress(value) {
+    if (value !== undefined && typeof value !== 'function') throw new TypeError('onProgress must be a function');
+    this._onProgress = value;
+    this.module.voxecProgressEnabled = !!value;
+  }
+  constructor(module, context, onProgress) {
+    this.module = module; this.context = context; this.onProgress = onProgress;
+    module.voxecProgress = event => {
+      this.notifying = true;
+      try { this.onProgress?.(event); }
+      catch (error) { console.error('onProgress callback failed', error); }
+      finally { this.notifying = false; }
+    };
+  }
   json(pointer) {
     const result = JSON.parse(this.module.UTF8ToString(pointer));
     if (result && typeof result === 'object' && 'error' in result) throw new Error(result.error);
@@ -124,6 +141,7 @@ class Toolkit {
     throw new TypeError('Expected a scalar, string sequence, buffer, or voxec object');
   }
   run(name, args = [], kwargs = {}) {
+    if (this.notifying) throw new Error('Toolkit calls are not allowed inside onProgress');
     if (typeof name !== 'string' || !Array.isArray(args) || !kwargs || typeof kwargs !== 'object' || Array.isArray(kwargs))
       throw new TypeError('run expects a command name, positional array, and keyword object');
     if (name === 'free') {
@@ -166,10 +184,11 @@ class Toolkit {
 }
 
 /** Each instance owns a separate WASM module and handle table. Calls are synchronous. */
-export async function initVoxelization({ voxelSize = .05, chunkSize = 16, ...moduleOptions } = {}) {
+export async function initVoxelization({ voxelSize = .05, chunkSize = 16, onProgress, ...moduleOptions } = {}) {
   if (!Number.isFinite(voxelSize) || voxelSize <= 0 || !Number.isInteger(chunkSize) || chunkSize <= 0 || chunkSize > 2147483647)
     throw new RangeError('Invalid default voxel size or chunk size');
+  if (onProgress !== undefined && typeof onProgress !== 'function') throw new TypeError('onProgress must be a function');
   const { default: factory } = await import('../dist/voxec_wasm.mjs');
   const module = await factory({ print: () => {}, ...moduleOptions });
-  return new Toolkit(module, { VOXELSIZE: voxelSize, CHUNKSIZE: chunkSize, THREADS: 1 });
+  return new Toolkit(module, { VOXELSIZE: voxelSize, CHUNKSIZE: chunkSize, THREADS: 1 }, onProgress);
 }
