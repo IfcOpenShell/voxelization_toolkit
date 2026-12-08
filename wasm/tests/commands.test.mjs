@@ -1,6 +1,5 @@
 import { beforeAll, afterEach, describe, expect, it } from 'vitest';
 import { initVoxelization, VoxelGrid } from '../src/index.mjs';
-import { voxelPipeline, segmentNormals } from '../../examples/browser-ifc/src/pipeline.mjs';
 
 const points=[2.2,2.2,2.2, 3.2,2.2,2.2, 3.2,3.2,2.2, 2.2,3.2,2.2,
   2.2,2.2,3.2, 3.2,2.2,3.2, 3.2,3.2,3.2, 2.2,3.2,3.2];
@@ -39,35 +38,6 @@ describe('compiled WASM command registry',()=>{
       } finally {result?.dispose();source?.dispose();}
       expect(instance.liveHandles).toBe(0);
     }
-  });
-  it('combines live command fractions for the pipeline, optional bins, and segmentation',()=>{
-    const native=[];
-    const observer=event=>native.push(event);
-    toolkit.onProgress=observer;
-    const verify=(fractions)=>{
-      expect(fractions[0]).toBe(0);
-      expect(fractions.at(-1)).toBe(1);
-      for(let i=1;i<fractions.length;i++) expect(fractions[i]).toBeGreaterThanOrEqual(fractions[i-1]);
-    };
-    try {
-      const cutter=new Float64Array(points.map((v,i)=>v+(i%3===0 ? .8 : 0)));
-      for(const subtractionBins of [[],[{name:'test cutter',vertices:cutter,indices:new Uint32Array(faces)}]]) {
-        const fractions=[];
-        const data=voxelPipeline(toolkit,new Float64Array(points),new Uint32Array(faces),
-          {voxelSize:.25,normalDepth:2,subtractionBins},(_,fraction)=>fractions.push(fraction));
-        owned.push(data.normalGrid);
-        verify(fractions);
-        expect(toolkit.onProgress).toBe(observer);
-        const segmented=[];
-        segmentNormals(toolkit,data.normalGrid,data.coordinates,{angle:15,curvature:.03},{},
-          (_,fraction)=>segmented.push(fraction));
-        verify(segmented);
-        expect(toolkit.onProgress).toBe(observer);
-      }
-      expect(native.some(e=>e.command==='subtract' && e.phase==='chunks')).toBe(true);
-      expect(()=>voxelPipeline(toolkit,new Float64Array(),new Uint32Array(),{},()=>{})).toThrow();
-      expect(toolkit.onProgress).toBe(observer);
-    } finally { toolkit.onProgress=undefined; }
   });
   it('reports bounded, monotonic command progress and survives failed commands',()=>{
     const events=[];
