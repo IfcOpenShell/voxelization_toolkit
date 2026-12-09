@@ -1,6 +1,6 @@
 # @ifcopenshell/voxelization_toolkit
 
-WebAssembly bindings for the IfcOpenShell Voxelization Toolkit, for Node.js 24+
+WebAssembly bindings for the IfcOpenShell Voxelization Toolkit, for Node.js 22.18.0+
 and browsers. Includes CPU triangle-mesh voxelization, voxel operations and
 hierarchical exterior traversal. TypeScript declarations are included.
 

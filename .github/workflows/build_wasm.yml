@@ -30,7 +30,8 @@ jobs:
           submodules: recursive
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '22'
+          check-latest: true
           cache: npm
           cache-dependency-path: wasm/package-lock.json
       - name: Validate release version
@@ -63,9 +64,17 @@ jobs:
           test -s ../build/wasm-artifacts/voxec_wasm.wasm
           npm ci --ignore-scripts --no-audit --no-fund
           npm run stage
-      - name: Test compiled WASM with Vitest
+      - name: Test compiled WASM with Vitest on Node 22
         working-directory: wasm
         run: npm test -- --reporter=default --reporter=junit --outputFile=../build/wasm-artifacts/vitest.xml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: wasm/package-lock.json
+      - name: Test compiled WASM with Vitest on Node 24
+        working-directory: wasm
+        run: npm test -- --reporter=default --reporter=junit --outputFile=../build/wasm-artifacts/vitest-node24.xml
       - name: Package JavaScript, declarations and WASM
         working-directory: wasm
         run: npm pack --pack-destination ../build/wasm-artifacts
