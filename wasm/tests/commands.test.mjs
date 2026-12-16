@@ -12,6 +12,13 @@ beforeAll(async()=>{ toolkit=await initVoxelization({voxelSize:.25,chunkSize:4})
 afterEach(()=>{ for(const value of owned) value.dispose(); owned=[]; expect(toolkit.liveHandles).toBe(0); });
 
 describe('compiled WASM command registry',()=>{
+  it('returns inclusive occupied bounds and null for empty grids',()=>{
+    const source=cube();
+    expect(source.occupiedBounds()).toEqual([[8,8,8],[12,12,12]]);
+    expect(source.info().occupiedBounds).toEqual(source.occupiedBounds());
+    const empty=keep(toolkit.run('constant_like',[source,0]));
+    expect(empty.occupiedBounds()).toBeNull();
+  });
   it('packed offset matches an independent neighbourhood reference across chunk boundaries',async()=>{
     for(const chunkSize of [8,16,24]) {
       const instance=await initVoxelization({chunkSize,voxelSize:.25});

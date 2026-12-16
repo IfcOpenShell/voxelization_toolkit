@@ -57,6 +57,15 @@ std::string configured_storage_dir() { return ::get_storage_dir(); }
 }
 
 %extend chunked_voxel_storage {
+    PyObject* occupied_bounds() const {
+        if(!$self->count()) { Py_RETURN_NONE; }
+        const auto bounds=$self->bounds();
+        const auto offset=$self->grid_offset().as<int64_t>()*int64_t($self->chunk_size());
+        const auto low=bounds[0].as<int64_t>()+offset;
+        const auto high=bounds[1].as<int64_t>()+offset;
+        return Py_BuildValue("((LLL)(LLL))",(long long)low.get(0),(long long)low.get(1),(long long)low.get(2),
+            (long long)high.get(0),(long long)high.get(1),(long long)high.get(2));
+    }
     PyObject* chunk_summary() const {
         unsigned long long allocated=0, explicit_chunks=0, zero=0, full=0, mixed=0, exterior=0;
         const auto shape=$self->num_chunks();

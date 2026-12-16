@@ -9,11 +9,14 @@ export type Argument = number | string | string[] | BufferInput | VoxelGrid | nu
 export interface GridInfo {
   voxelSize: number; chunkSize: number; valueBits: number; count: number;
   origin: number[]; extents: number[]; gridOffset: number[];
+  occupiedBounds: [number[], number[]] | null;
 }
 export class VoxelGrid {
   private constructor();
   readonly disposed: boolean;
   info(): GridInfo;
+  /** Inclusive occupied bounds in global voxel indices, or null when empty. */
+  occupiedBounds(): [number[], number[]] | null;
   count(): number;
   /** Bulk normal-grid readback. Coordinates are global voxel indices; 7 floats per sample (nx,ny,nz,curvature,linearity,planarity,scattering); legacy 64-bit grids return 4. */
   normalSamples(): { coordinates: Int32Array; normals: Float32Array };

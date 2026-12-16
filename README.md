@@ -785,3 +785,9 @@ Return a new empty voxel grid filled with zeros, same size as `input`.
 name|required|type
 ---|---|---
 input|Y|voxels
+
+## Occupied voxel bounds
+
+Python `grid.occupied_bounds()` returns inclusive `(minimum_xyz, maximum_xyz)` global
+voxel indices, or `None` when empty. WASM exposes the same bounds as
+`grid.occupiedBounds()` and `grid.info().occupiedBounds`, returning `null` when empty.

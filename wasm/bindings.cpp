@@ -194,7 +194,16 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_grid_info(uint32_t id) {
     return protect([&]{
         auto& value=grid(id);
         auto origin=value.origin(); auto extent=value.extents(); auto offset=value.grid_offset();
+        json bounds=nullptr;
+        if(value.count()) {
+            const auto b=value.bounds();
+            const auto shift=offset.as<int64_t>()*int64_t(value.chunk_size());
+            const auto low=b[0].as<int64_t>()+shift, high=b[1].as<int64_t>()+shift;
+            bounds=json::array({json::array({low.get(0),low.get(1),low.get(2)}),
+                json::array({high.get(0),high.get(1),high.get(2)})});
+        }
         return json{{"voxelSize",value.voxel_size()},{"chunkSize",value.chunk_size()},
+            {"occupiedBounds",bounds},
             {"valueBits",value.value_bits()},{"count",value.count()},
             {"origin",{origin.get(0),origin.get(1),origin.get(2)}},
             {"extents",{extent.get(0),extent.get(1),extent.get(2)}},

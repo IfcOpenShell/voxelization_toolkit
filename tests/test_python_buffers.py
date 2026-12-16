@@ -12,6 +12,13 @@ VERTICES = [2.2,2.2,2.2, 3.2,2.2,2.2, 3.2,3.2,2.2, 2.2,3.2,2.2,
 INDICES = [0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7]
 
 class BufferVoxelization(unittest.TestCase):
+    def test_occupied_bounds(self):
+        grid=voxec.chunked_voxel_storage(-4.,-8.,-12.,1.,8,8,8,4)
+        self.assertIsNone(grid.occupied_bounds())
+        grid.set(-3,-6,-9,True)
+        grid.set(1,-2,-5,True)
+        self.assertEqual(grid.occupied_bounds(),((-3,-6,-9),(1,-2,-5)))
+
     def test_storage_dir_switching_and_cleanup(self):
         previous = voxec.get_storage_dir()
         with tempfile.TemporaryDirectory() as directory:

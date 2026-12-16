@@ -61,6 +61,8 @@ export class VoxelGrid extends WasmValue {
     const value = states.get(this); const { id } = state(this, value.owner);
     return value.owner.json(value.owner.module._voxec_grid_info(id));
   }
+  /** Inclusive occupied bounds in global voxel indices, or null when empty. */
+  occupiedBounds() { return this.info().occupiedBounds; }
   count() { const value = states.get(this); return value.owner.run('count', [this]); }
   /** Global chunk coordinates; allocated zero chunks are present. */
   hasChunk(x, y, z) {
