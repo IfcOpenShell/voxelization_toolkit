@@ -592,6 +592,13 @@ input|Y|string
 
 Create a 1-thickness plane from the plane equation in `a b c d`.
 
+Without OCCT, `plane` returns a bit mask of voxel cells intersecting
+`a*x + b*y + c*z + d = 0` within the input grid domain. Cells touching the
+plane are included, so a plane exactly on a cell boundary includes both sides.
+The matching `halfspace` mask selects voxel centers where the expression is
+nonpositive. These masks can be used directly in voxel boolean commands;
+OCCT builds return geometry for voxelization.
+
 name|required|type
 ---|---|---
 input|Y|voxels

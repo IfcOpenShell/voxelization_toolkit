@@ -91,4 +91,46 @@ TEST(Filter, UnsignedRangeEmptyAndNonfiniteThresholds) {
     std::unique_ptr<chunked_voxel_storage> empty(input.empty_copy());scope["input"]=empty.get();
     scope["equal"]=function_arg_value_type(1);EXPECT_EQ(invoke("filter",scope)->count(),0);
 }
+#ifndef WITH_OCCT
+TEST(Plane, NativeMasksMatchIndependentCellAndCenterTests) {
+    chunked_voxel_storage input(-4.,-8.,-12.,.5,8,8,8,4);
+    const std::vector<std::array<double,4>> planes{{1,0,0,2.25},{0,1,0,6.25},
+        {0,0,1,10.25},{1,0,0,2.},{1,-2,3,20.},{-1,2,-3,-20.},{1,0,0,100.}};
+    for(const auto& plane:planes) for(const char* name:{"plane","halfspace"}) {
+        scope_map scope;scope["input"]=&input;
+        for(size_t a=0;a<4;++a) scope[std::string(1,"abcd"[a])]=function_arg_value_type(plane[a]);
+        auto output=invoke(name,scope);
+        EXPECT_EQ(output->value_bits(),1);
+        size_t expected_count=0;
+        for(size_t z=0;z<8;++z) for(size_t y=0;y<8;++y) for(size_t x=0;x<8;++x) {
+            double cx,cy,cz;input.GetCenter(x,y,z,cx,cy,cz);
+            bool expected;
+            if(std::string(name)=="halfspace") expected=plane[0]*cx+plane[1]*cy+plane[2]*cz+plane[3]<=0;
+            else {
+                double minimum=std::numeric_limits<double>::infinity(),maximum=-minimum;
+                for(int dx:{-1,1}) for(int dy:{-1,1}) for(int dz:{-1,1}) {
+                    const double v=plane[0]*(cx+dx*.25)+plane[1]*(cy+dy*.25)+plane[2]*(cz+dz*.25)+plane[3];
+                    minimum=std::min(minimum,v);maximum=std::max(maximum,v);
+                }
+                expected=minimum<=0 && maximum>=0;
+            }
+            EXPECT_EQ(output->Get(make_vec<size_t>(x,y,z)),expected) << name << ": " << x << "," << y << "," << z;
+            expected_count+=expected;
+        }
+        EXPECT_EQ(output->count(),expected_count);
+    }
+    EXPECT_EQ(input.count(),0);
+}
+TEST(Plane, NativeMaskCoefficientValidation) {
+    chunked_voxel_storage input(0.,0.,0.,1.,8,8,8,4);
+    scope_map scope;scope["input"]=&input;
+    for(const auto* key:{"a","b","c","d"}) scope[key]=function_arg_value_type(0.);
+    for(const char* name:{"plane","halfspace"}) {
+        EXPECT_THROW(invoke(name,scope),std::invalid_argument);
+        scope["a"]=function_arg_value_type(1.);scope["d"]=function_arg_value_type(std::numeric_limits<double>::infinity());
+        EXPECT_THROW(invoke(name,scope),std::invalid_argument);
+        scope["a"]=function_arg_value_type(0.);scope["d"]=function_arg_value_type(0.);
+    }
+}
+#endif
 }

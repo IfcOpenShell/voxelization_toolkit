@@ -108,10 +108,11 @@ TEST(IndexedGeometry, ExecutionModesAndOptionalCommands) {
     const auto& commands=voxel_operation_map::map();
     EXPECT_EQ(commands.count("voxelize_indexed"),1);
     EXPECT_EQ(commands.count("halfspace"),1);
+    EXPECT_EQ(commands.count("plane"),1);
 #ifdef WITH_OCCT
     EXPECT_EQ(commands.count("voxelize"),1);
 #else
-    for(const auto& name:{"voxelize","plane","dump_surfaces","local_sweep","local_move","hierarchical_traversal"})
+    for(const auto& name:{"voxelize","dump_surfaces","local_sweep","local_move","hierarchical_traversal"})
         EXPECT_EQ(commands.count(name),0) << name;
 #endif
 #ifndef WITH_IFC

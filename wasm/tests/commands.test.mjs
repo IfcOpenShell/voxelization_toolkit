@@ -19,6 +19,20 @@ describe('compiled WASM command registry',()=>{
     const empty=keep(toolkit.run('constant_like',[source,0]));
     expect(empty.occupiedBounds()).toBeNull();
   });
+  it('creates plane and halfspace voxel masks without OCCT',()=>{
+    const source=cube(),info=source.info();
+    const plane=keep(toolkit.run('plane',[source,0,0,1,-2.625]));
+    expect(plane.info().valueBits).toBe(1);
+    const bounds=plane.occupiedBounds();
+    expect(bounds[0][2]).toBe(10);
+    expect(bounds[1][2]).toBe(10);
+    expect(plane.count()).toBe(info.extents[0]*info.extents[1]);
+    const halfspace=keep(toolkit.run('halfspace',[source,0,0,1,-2.625]));
+    expect(halfspace.occupiedBounds()[1][2]).toBe(10);
+    const cut=keep(toolkit.run('intersect',[source,plane]));
+    expect(cut.count()).toBe(16);
+    expect(()=>toolkit.run('plane',[source,0,0,0,1])).toThrow(/normal/);
+  });
   it('projects onto either occupied bound and filters scalar and normal fields',()=>{
     const source=cube({type:'uint32'});
     expect(source.occupiedBounds()).toEqual([[8,8,8],[12,12,12]]);
@@ -151,8 +165,8 @@ describe('compiled WASM command registry',()=>{
   });
   it('contains voxel commands and excludes IFC support',()=>{
     const names=Object.keys(toolkit.commands());
-    for(const name of ['voxelize_indexed','hierarchical_traversal_indexed','halfspace','copy','union','count','traverse','normal_estimate','free']) expect(names).toContain(name);
-    for(const name of ['parse','create_geometry','export_ifc','filter_properties','voxelize','plane','dump_surfaces','local_move','local_sweep','hierarchical_traversal']) expect(names).not.toContain(name);
+    for(const name of ['voxelize_indexed','hierarchical_traversal_indexed','plane','halfspace','copy','union','count','traverse','normal_estimate','free']) expect(names).toContain(name);
+    for(const name of ['parse','create_geometry','export_ifc','filter_properties','voxelize','dump_surfaces','local_move','local_sweep','hierarchical_traversal']) expect(names).not.toContain(name);
     expect(toolkit.commands().voxelize_indexed[0]).toEqual({name:'vertices',type:'buffer',required:true});
   });
   it('voxelizes Float32/UInt32 indexed geometry through the real kernel',()=>{
