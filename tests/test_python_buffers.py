@@ -19,6 +19,21 @@ class BufferVoxelization(unittest.TestCase):
         grid.set(1,-2,-5,True)
         self.assertEqual(grid.occupied_bounds(),((-3,-6,-9),(1,-2,-5)))
 
+    def test_project_and_filter(self):
+        grid=voxec.chunked_voxel_storage(-4.,-8.,-12.,1.,8,8,8,4)
+        grid.set(-3,-6,-9,True)
+        grid.set(1,-2,-5,True)
+        for dim,axis in enumerate('XYZ'):
+            for direction in (-1,1):
+                result=voxec.run('project',grid,axis=axis,direction=direction)
+                bounds=result.occupied_bounds()
+                plane=grid.occupied_bounds()[direction>0][dim]
+                self.assertEqual(bounds[0][dim],plane)
+                self.assertEqual(bounds[1][dim],plane)
+                self.assertEqual(voxec.run('count',result),2)
+        self.assertEqual(voxec.run('count',voxec.run('filter',grid,equal=1)),2)
+        self.assertIsNone(voxec.run('filter',grid,more=1).occupied_bounds())
+
     def test_storage_dir_switching_and_cleanup(self):
         previous = voxec.get_storage_dir()
         with tempfile.TemporaryDirectory() as directory:

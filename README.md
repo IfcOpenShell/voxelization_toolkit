@@ -791,3 +791,26 @@ input|Y|voxels
 Python `grid.occupied_bounds()` returns inclusive `(minimum_xyz, maximum_xyz)` global
 voxel indices, or `None` when empty. WASM exposes the same bounds as
 `grid.occupiedBounds()` and `grid.info().occupiedBounds`, returning `null` when empty.
+
+## Projection and filtering
+
+```python
+plane = voxec.run('project', grid, axis='Z', direction=-1)
+labels = voxec.run('filter', grid, equal=42)
+flat = voxec.run('filter', normals, field='curvature', less=0.03)
+```
+
+`project(input, axis, direction)` projects all occupied voxels onto a single
+voxel plane at the minimum occupied index (`-1`) or maximum occupied index
+(`+1`) along `X`, `Y` or `Z` (case insensitive). It returns a bit mask on the
+same grid, merging overlapping projected voxels.
+
+`filter(input, equal=None, less=None, more=None, field='value')` retains occupied
+voxels and their original values. Supply at least one comparison; multiple
+comparisons must all match. `less` and `more` are strict. Scalar grids use
+`field='value'`; normal/curvature grids require `nx`, `ny`, `nz`, `curvature`,
+`linearity`, `planarity` or `scattering`. Normal fields use decoded values
+(packed integers divided by 32766).
+
+The commands are also available through `toolkit.run('project', [grid],
+{axis: 'Z', direction: -1})` and `toolkit.run('filter', [grid], {equal: 42})`.

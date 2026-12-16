@@ -43,6 +43,8 @@ voxel_operation_map::map_t& voxel_operation_map::map() {
 		m.insert(std::make_pair(std::string("constant_like"), &instantiate<op_constant_like<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("resample"), &instantiate<op_resample<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("collapse"), &instantiate<op_collapse<chunked_voxel_storage>>));
+        m.insert(std::make_pair(std::string("project"), &instantiate<op_project>));
+        m.insert(std::make_pair(std::string("filter"), &instantiate<op_filter>));
 		m.insert(std::make_pair(std::string("collapse_count"), &instantiate<op_collapse_count<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("print_components"), &instantiate<op_print_components<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("count_components"), &instantiate<op_count_components<chunked_voxel_storage>>));

@@ -1823,6 +1823,88 @@ class op_intersect : public op_boolean<&Storage::boolean_intersection, Storage> 
 #include "sweep.h"
 #include "collapse.h"
 
+class op_project : public voxel_operation {
+public:
+    const std::vector<argument_spec>& arg_names() const {
+        static const std::vector<argument_spec> names{{true,"input","voxels"},
+            {true,"axis","string"},{true,"direction","integer"}};
+        return names;
+    }
+    symbol_value invoke(const scope_map& scope) const {
+        auto* input=scope.get_value<chunked_voxel_storage*>("input");
+        const auto axis=scope.get_value<std::string>("axis");
+        const auto dim=std::string("XYZ").find(axis);
+        const auto lower_dim=std::string("xyz").find(axis);
+        if(axis.size()!=1 || (dim==std::string::npos && lower_dim==std::string::npos))
+            throw std::invalid_argument("project axis must be X, Y or Z");
+        const size_t d=dim==std::string::npos ? lower_dim : dim;
+        const int direction=scope.get_value<int>("direction");
+        if(direction!=-1 && direction!=1)
+            throw std::invalid_argument("project direction must be -1 or +1");
+        bit_t format;
+        std::unique_ptr<chunked_voxel_storage> output(input->empty_copy_as(&format));
+        if(input->count()) {
+            const auto plane=input->bounds()[direction>0 ? 1 : 0].get(d);
+            for(const auto& position:*input) {
+                auto projected=position;
+                projected.get(d)=plane;
+                output->Set(projected);
+            }
+        }
+        return output.release();
+    }
+};
+
+class op_filter : public voxel_operation {
+public:
+    const std::vector<argument_spec>& arg_names() const {
+        static const std::vector<argument_spec> names{{true,"input","voxels"},
+            {false,"equal","integer|real"},{false,"less","integer|real"},
+            {false,"more","integer|real"},{false,"field","string"}};
+        return names;
+    }
+    symbol_value invoke(const scope_map& scope) const {
+        auto* input=scope.get_value<chunked_voxel_storage*>("input");
+        const auto field=scope.get_value_or<std::string>("field","value");
+        const std::vector<std::string> fields{"nx","ny","nz","curvature","linearity","planarity","scattering"};
+        const auto found=std::find(fields.begin(),fields.end(),field);
+        const bool normal=input->value_bits()==normal_and_curvature_t::size_in_bits;
+        if(normal ? found==fields.end() : field!="value")
+            throw std::invalid_argument("filter field must be value for scalar grids or nx, ny, nz, curvature, linearity, planarity, scattering for normal grids");
+        if(!normal && input->value_bits()!=1 && input->value_bits()!=8 && input->value_bits()!=32)
+            throw std::invalid_argument("Unsupported filter voxel type");
+        boost::optional<double> equal,less,more;
+        auto threshold=[&](const char* name,boost::optional<double>& result) {
+            if(!scope.has(name)) return;
+            try { result=get_value_<int>(scope.at(name)); }
+            catch(const boost::bad_get&) { result=get_value_<double>(scope.at(name)); }
+            if(!std::isfinite(*result)) throw std::invalid_argument("filter thresholds must be finite");
+        };
+        threshold("equal",equal); threshold("less",less); threshold("more",more);
+        if(!equal && !less && !more) throw std::invalid_argument("filter requires equal, less or more");
+        std::unique_ptr<chunked_voxel_storage> output(input->empty_copy());
+        for(const auto& position:*input) {
+            normal_and_curvature_t::storage_type packed;
+            uint32_t scalar=0;
+            double value;
+            if(normal) {
+                input->Get(position,&packed);
+                value=packed.convert<double>().nxyz_curv[std::distance(fields.begin(),found)];
+            } else if(input->value_bits()==1) value=1;
+            else if(input->value_bits()==8) {
+                uint8_t byte=0; input->Get(position,&byte); scalar=byte; value=scalar;
+            } else { input->Get(position,&scalar); value=scalar; }
+            if((equal && value!=*equal) || (less && value>=*less) || (more && value<=*more)) continue;
+            if(normal) output->Set(position,&packed);
+            else if(input->value_bits()==1) output->Set(position);
+            else if(input->value_bits()==8) { uint8_t byte=static_cast<uint8_t>(scalar); output->Set(position,&byte); }
+            else output->Set(position,&scalar);
+        }
+        return output.release();
+    }
+};
+
+
 template <typename T, typename Storage = chunked_voxel_storage>
 class op_geom : public voxel_operation {
 public:

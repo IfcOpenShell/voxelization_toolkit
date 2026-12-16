@@ -19,6 +19,30 @@ describe('compiled WASM command registry',()=>{
     const empty=keep(toolkit.run('constant_like',[source,0]));
     expect(empty.occupiedBounds()).toBeNull();
   });
+  it('projects onto either occupied bound and filters scalar and normal fields',()=>{
+    const source=cube({type:'uint32'});
+    expect(source.occupiedBounds()).toEqual([[8,8,8],[12,12,12]]);
+    for(const axis of ['X','Y','Z']) for(const direction of [-1,1]) {
+      const plane=keep(toolkit.run('project',[source],{axis,direction}));
+      const d='XYZ'.indexOf(axis),bounds=plane.occupiedBounds();
+      expect(bounds[0][d]).toBe(direction<0?8:12);
+      expect(bounds[1][d]).toBe(bounds[0][d]);
+      expect(plane.count()).toBe(25);
+    }
+    const selected=keep(toolkit.run('filter',[source],{equal:1}));
+    expect(selected.count()).toBe(source.count());
+    const empty=keep(toolkit.run('filter',[source],{less:1}));
+    expect(empty.count()).toBe(0);
+    expect(empty.occupiedBounds()).toBeNull();
+    expect(keep(toolkit.run('project',[empty],{axis:'Z',direction:-1})).occupiedBounds()).toBeNull();
+    const normals=keep(toolkit.run('normal_estimate',[source,2]));
+    const filtered=keep(toolkit.run('filter',[normals],{field:'curvature',less:1}));
+    expect(filtered.info().valueBits).toBe(112);
+    const samples=filtered.normalSamples();
+    for(let i=3;i<samples.normals.length;i+=7) expect(samples.normals[i]).toBeLessThan(1);
+    expect(()=>toolkit.run('project',[source],{axis:'Q',direction:1})).toThrow(/axis/);
+    expect(()=>toolkit.run('filter',[source],{field:'curvature',less:1})).toThrow(/field/);
+  });
   it('packed offset matches an independent neighbourhood reference across chunk boundaries',async()=>{
     for(const chunkSize of [8,16,24]) {
       const instance=await initVoxelization({chunkSize,voxelSize:.25});
