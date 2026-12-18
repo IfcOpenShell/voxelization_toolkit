@@ -1960,6 +1960,50 @@ public:
     }
 };
 
+class op_filter_normal : public voxel_operation {
+public:
+    const std::vector<argument_spec>& arg_names() const {
+        static const std::vector<argument_spec> names{{true,"input","voxels"},
+            {true,"nx","integer|real"},{true,"ny","integer|real"},
+            {true,"nz","integer|real"},{true,"tol","integer|real"}};
+        return names;
+    }
+    symbol_value invoke(const scope_map& scope) const {
+        auto* input=scope.get_value<chunked_voxel_storage*>("input");
+        if(!input || input->value_bits()!=normal_and_curvature_t::size_in_bits)
+            throw std::invalid_argument("filter_normal requires a normal/curvature grid");
+        auto number=[&](const char* name) -> double {
+            try { return get_value_<int>(scope.at(name)); }
+            catch(const boost::bad_get&) { return get_value_<double>(scope.at(name)); }
+        };
+        std::array<double,3> direction{number("nx"),number("ny"),number("nz")};
+        const double tol=number("tol");
+        if(!std::isfinite(tol) || tol<0 || tol>1)
+            throw std::invalid_argument("filter_normal tol must be finite and between 0 and 1");
+        double scale=0;
+        for(const auto v:direction) {
+            if(!std::isfinite(v)) throw std::invalid_argument("filter_normal direction must be finite and nonzero");
+            scale=std::max(scale,std::abs(v));
+        }
+        if(scale==0) throw std::invalid_argument("filter_normal direction must be finite and nonzero");
+        double length=0;
+        for(auto& v:direction) { v/=scale; length+=v*v; }
+        length=std::sqrt(length);
+        for(auto& v:direction) v/=length;
+        std::unique_ptr<chunked_voxel_storage> output(input->empty_copy());
+        for(const auto& position:*input) {
+            normal_and_curvature_t::storage_type packed;
+            input->Get(position,&packed);
+            if(packed.nxyz_curv[0]==0 && packed.nxyz_curv[1]==0 && packed.nxyz_curv[2]==0) continue;
+            const auto normal=packed.convert<double>();
+            double dot=0;
+            for(size_t a=0;a<3;++a) dot+=direction[a]*normal.nxyz_curv[a];
+            if(std::abs(dot)<tol) output->Set(position,&packed);
+        }
+        return output.release();
+    }
+};
+
 template <typename T, typename Storage = chunked_voxel_storage>
 class op_geom : public voxel_operation {
 public:

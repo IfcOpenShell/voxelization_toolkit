@@ -12,6 +12,30 @@ beforeAll(async()=>{ toolkit=await initVoxelization({voxelSize:.25,chunkSize:4})
 afterEach(()=>{ for(const value of owned) value.dispose(); owned=[]; expect(toolkit.liveHandles).toBe(0); });
 
 describe('compiled WASM command registry',()=>{
+  it('filters normal directions using a strict sense-agnostic dot predicate',()=>{
+    const source=cube(),normals=keep(toolkit.run('normal_estimate',[source,2]));
+    const positive=keep(toolkit.run('filter_normal',[normals],{nx:0,ny:0,nz:2,tol:.15}));
+    const negative=keep(toolkit.run('filter_normal',[normals,0,0,-2,.15]));
+    const samples=normals.normalSamples();
+    const expected=new Map();
+    for(let i=0;i<samples.coordinates.length/3;++i) {
+      const record=samples.normals.slice(i*7,i*7+7);
+      if(record.slice(0,3).some(v=>v!==0) && Math.abs(record[2])<.15)
+        expected.set([...samples.coordinates.slice(i*3,i*3+3)].join(','),[...record]);
+    }
+    expect(positive.count()).toBeGreaterThan(0);
+    expect(positive.count()).toBeLessThan(normals.count());
+    expect(positive.count()).toBe(expected.size);
+    expect(positive.getDomain()).toEqual(negative.getDomain());
+    const actual=positive.normalSamples();
+    for(let i=0;i<actual.coordinates.length/3;++i) {
+      const key=[...actual.coordinates.slice(i*3,i*3+3)].join(',');
+      expect([...actual.normals.slice(i*7,i*7+7)]).toEqual(expected.get(key));
+    }
+    expect(keep(toolkit.run('filter_normal',[normals,0,0,1,0])).count()).toBe(0);
+    expect(()=>toolkit.run('filter_normal',[source,0,0,1,.15])).toThrow(/normal\/curvature/);
+    expect(()=>toolkit.run('filter_normal',[normals,0,0,0,.15])).toThrow(/nonzero/);
+  });
   it('exports dense and compact chunk domains with matching scalar offsets for every value type',()=>{
     for (const type of ['bit','uint8','uint32','normal_curvature']) {
       const source=cube({type});

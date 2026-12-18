@@ -55,6 +55,23 @@ class BufferVoxelization(unittest.TestCase):
     def mesh(self, vertices, indices, **options):
         return voxec.run("voxelize_indexed",vertices,indices,VOXELSIZE=.25,CHUNKSIZE=4,**options)
 
+    def test_filter_normal(self):
+        source=self.mesh(array.array('f',VERTICES),array.array('I',INDICES))
+        normals=voxec.run('normal_estimate',source,2)
+        positive=voxec.run('filter_normal',normals,nx=0,ny=0,nz=2,tol=.15)
+        negative=voxec.run('filter_normal',normals,nx=0.,ny=0.,nz=-2.,tol=.15)
+        self.assertGreater(voxec.run('count',positive),0)
+        self.assertLess(voxec.run('count',positive),voxec.run('count',normals))
+        self.assertEqual(positive.occupied_bounds(),negative.occupied_bounds())
+        self.assertEqual(positive.get_domain_buffer(),negative.get_domain_buffer())
+        values=struct.iter_unpack('ffff',positive.get_domain_buffer())
+        for nx,ny,nz,curvature in values:
+            if nx or ny or nz:
+                self.assertLess(abs(nz),.15)
+        self.assertEqual(voxec.run('count',voxec.run('filter_normal',normals,0,0,1,0)),0)
+        with self.assertRaisesRegex(RuntimeError,'normal/curvature'):
+            voxec.run('filter_normal',source,0.,0.,1.,.15)
+
     def test_caller_supplied_fill_ranges(self):
         vertices=array.array('f',VERTICES);indices=array.array('I',INDICES)
         ranges=array.array('I',[x for first in range(0,12,2) for x in (first,2)])

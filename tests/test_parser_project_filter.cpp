@@ -91,6 +91,62 @@ TEST(Filter, UnsignedRangeEmptyAndNonfiniteThresholds) {
     std::unique_ptr<chunked_voxel_storage> empty(input.empty_copy());scope["input"]=empty.get();
     scope["equal"]=function_arg_value_type(1);EXPECT_EQ(invoke("filter",scope)->count(),0);
 }
+TEST(FilterNormal, SignAgnosticStrictPredicatePreservesRecords) {
+    normal_and_curvature_t format;
+    chunked_voxel_storage input(0.,0.,0.,1.,8,8,8,4,format);
+    std::vector<normal_and_curvature<int16_t>> records{
+        {32766,0,0,100},{-32766,0,0,200},{0,0,32766,300},
+        {0,0,-32766,400},{28377,0,16383,500},{-28377,0,-16383,600},{0,0,0,32766}};
+    for(size_t i=0;i<records.size();++i) {
+        records[i].nxyz_curv[4]=int16_t(i+11);
+        records[i].nxyz_curv[5]=int16_t(i+22);
+        records[i].nxyz_curv[6]=int16_t(i+33);
+        input.Set(make_vec<size_t>(i,2,3),&records[i]);
+    }
+    scope_map scope;scope["input"]=&input;
+    scope["nx"]=function_arg_value_type(0.);scope["ny"]=function_arg_value_type(0.);
+    scope["tol"]=function_arg_value_type(.5);
+    for(const double nz:{1.,-1.,1e300,1e-300}) {
+        scope["nz"]=function_arg_value_type(nz);
+        auto out=invoke("filter_normal",scope);
+        EXPECT_EQ(out->count(),2);
+        EXPECT_EQ(out->value_bits(),112);
+        for(size_t i=0;i<records.size();++i) {
+            const auto p=make_vec<size_t>(i,2,3);
+            EXPECT_EQ(out->Get(p),i<2);
+            if(i<2) {normal_and_curvature<int16_t> value;out->Get(p,&value);EXPECT_EQ(value,records[i]);}
+        }
+    }
+    scope["tol"]=function_arg_value_type(.5001);
+    EXPECT_EQ(invoke("filter_normal",scope)->count(),4);
+    scope["tol"]=function_arg_value_type(0.);
+    EXPECT_EQ(invoke("filter_normal",scope)->count(),0);
+    scope["tol"]=function_arg_value_type(1.);
+    EXPECT_EQ(invoke("filter_normal",scope)->count(),4);
+    scope["nx"]=function_arg_value_type(1.);scope["ny"]=function_arg_value_type(1.);scope["nz"]=function_arg_value_type(0.);
+    scope["tol"]=function_arg_value_type(.71);
+    EXPECT_EQ(invoke("filter_normal",scope)->count(),6);
+    EXPECT_EQ(input.count(),records.size());
+    std::unique_ptr<chunked_voxel_storage> empty(input.empty_copy());scope["input"]=empty.get();
+    EXPECT_EQ(invoke("filter_normal",scope)->count(),0);
+}
+TEST(FilterNormal, RejectsInvalidTypesDirectionsAndThresholds) {
+    normal_and_curvature_t format;
+    chunked_voxel_storage input(0.,0.,0.,1.,8,8,8,4,format),bits(0.,0.,0.,1.,8,8,8,4);
+    scope_map scope;scope["input"]=&input;
+    scope["nx"]=function_arg_value_type(0.);scope["ny"]=function_arg_value_type(0.);
+    scope["nz"]=function_arg_value_type(0.);scope["tol"]=function_arg_value_type(.1);
+    EXPECT_THROW(invoke("filter_normal",scope),std::invalid_argument);
+    for(double nz:{std::numeric_limits<double>::infinity(),std::numeric_limits<double>::quiet_NaN()}) {
+        scope["nz"]=function_arg_value_type(nz);EXPECT_THROW(invoke("filter_normal",scope),std::invalid_argument);
+    }
+    scope["nz"]=function_arg_value_type(1.);
+    for(double tol:{-.1,1.1,std::numeric_limits<double>::infinity(),std::numeric_limits<double>::quiet_NaN()}) {
+        scope["tol"]=function_arg_value_type(tol);EXPECT_THROW(invoke("filter_normal",scope),std::invalid_argument);
+    }
+    scope["tol"]=function_arg_value_type(.1);scope["input"]=&bits;
+    EXPECT_THROW(invoke("filter_normal",scope),std::invalid_argument);
+}
 #ifndef WITH_OCCT
 TEST(Plane, NativeMasksMatchIndependentCellAndCenterTests) {
     chunked_voxel_storage input(-4.,-8.,-12.,.5,8,8,8,4);

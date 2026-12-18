@@ -821,3 +821,17 @@ comparisons must all match. `less` and `more` are strict. Scalar grids use
 
 The commands are also available through `toolkit.run('project', [grid],
 {axis: 'Z', direction: -1})` and `toolkit.run('filter', [grid], {equal: 42})`.
+
+`filter_normal(input, nx, ny, nz, tol)` retains normal/curvature records where
+`abs(dot(unit(nx, ny, nz), decoded_normal)) < tol`. Opposite normal directions
+are equivalent. The finite nonzero query direction is normalized; stored normals
+are decoded by dividing the packed components by 32766. Zero normals are excluded.
+`tol` is a finite dot-product threshold in `[0, 1]`, with a strict boundary.
+All seven packed components of matching records are preserved.
+
+```python
+vertical = voxec.run('filter_normal', normals, nx=0., ny=0., nz=1., tol=0.15)
+```
+
+This example keeps normals almost perpendicular to Z (near-vertical surfaces).
+WASM: `toolkit.run('filter_normal', [normals], {nx: 0, ny: 0, nz: 1, tol: 0.15})`.
