@@ -11,7 +11,17 @@
 // JSON scalars; no Embind, SWIG, Clang binding generator, or IfcOpenShell is used.
 namespace {
 using json=nlohmann::json;
-struct entry { symbol_value value; std::shared_ptr<void> owner; };
+struct entry {
+    symbol_value value;
+    std::shared_ptr<void> owner;
+    uint64_t layout_epoch=0;
+    uint64_t bounds_epoch=0;
+    bool occupied=false;
+    std::array<vec_n<3,size_t>,2> occupied_bounds;
+    std::vector<vec_n<3,size_t>> domain_chunks;
+    std::vector<size_t> chunk_indices;
+};
+uint64_t layout_epoch=1;
 std::unordered_map<uint32_t,entry> handles;
 std::unordered_map<void*,std::weak_ptr<void>> owners;
 uint32_t next_handle=1;
@@ -107,6 +117,73 @@ chunked_voxel_storage& grid(uint32_t id) {
     if(!value || !*value) throw std::invalid_argument("Handle is not a voxel grid");
     return **value;
 }
+size_t domain_components(const chunked_voxel_storage& value) {
+    switch(value.value_bits()) {
+    case 1: case 8: case 32: return 1;
+    case normal_and_curvature_t::size_in_bits: return 7;
+    default: throw std::invalid_argument("Unsupported domain value format");
+    }
+}
+uint64_t domain_index(const vec_n<3,size_t>& p,const vec_n<3,size_t>& shape) {
+    return (uint64_t(p.get(0))*shape.get(1)+p.get(1))*shape.get(2)+p.get(2);
+}
+entry& domain_bounds(uint32_t id) {
+    auto& cached=lookup(id);
+    if(cached.bounds_epoch==layout_epoch) return cached;
+    auto& value=grid(id);
+    cached.occupied=value.count()!=0;
+    if(cached.occupied) cached.occupied_bounds=value.bounds();
+    cached.bounds_epoch=layout_epoch;
+    return cached;
+}
+entry& chunk_layout(uint32_t id) {
+    auto& cached=lookup(id);
+    if(cached.layout_epoch==layout_epoch) return cached;
+    auto& value=grid(id);
+    const auto shape=value.num_chunks();
+    cached.domain_chunks.clear();
+    cached.chunk_indices.assign(shape.prod(),std::numeric_limits<size_t>::max());
+    for(size_t x=0;x<shape.get(0);++x)
+    for(size_t y=0;y<shape.get(1);++y)
+    for(size_t z=0;z<shape.get(2);++z) {
+        const auto p=make_vec(x,y,z);
+        if(!value.get_chunk(p)) continue;
+        cached.chunk_indices[domain_index(p,shape)]=cached.domain_chunks.size();
+        cached.domain_chunks.push_back(p);
+    }
+    cached.layout_epoch=layout_epoch;
+    return cached;
+}
+// Copies decoded values in XYZ C order without changing native chunk storage.
+size_t copy_domain(chunked_voxel_storage& value,const vec_n<3,size_t>& lo,
+                   const vec_n<3,size_t>& shape,void* destination,size_t capacity) {
+    const auto components=domain_components(value);
+    const size_t scalar_bytes=value.value_bits()==1 || value.value_bits()==8 ? 1 : 4;
+    size_t bytes=components*scalar_bytes;
+    for(size_t a=0;a<3;++a) {
+        const auto n=shape.get(a);
+        if(n && bytes>size_t(INT32_MAX)/n) throw std::length_error("Domain buffer exceeds WASM address range");
+        bytes*=n;
+    }
+    if(capacity<bytes) throw std::invalid_argument("Domain buffer is too small");
+    if(bytes && !destination) throw std::invalid_argument("Null domain buffer");
+    auto* out=static_cast<unsigned char*>(destination);
+    const auto hi=lo+shape;
+    for(size_t x=lo.get(0);x<hi.get(0);++x)
+    for(size_t y=lo.get(1);y<hi.get(1);++y)
+    for(size_t z=lo.get(2);z<hi.get(2);++z) {
+        const auto p=make_vec(x,y,z);
+        if(value.value_bits()==1) { *out++=value.Get(p)?1:0; }
+        else if(value.value_bits()==8) { uint8_t v=0;value.Get(p,&v);*out++=v; }
+        else if(value.value_bits()==32) { uint32_t v=0;value.Get(p,&v);std::memcpy(out,&v,4);out+=4; }
+        else {
+            normal_and_curvature_t::storage_type v;value.Get(p,&v);
+            const auto decoded=v.convert<float>();
+            std::memcpy(out,decoded.nxyz_curv.data(),7*sizeof(float));out+=7*sizeof(float);
+        }
+    }
+    return bytes/scalar_bytes;
+}
 }
 
 EM_JS(int, progress_enabled, (), { return Module.voxecProgressEnabled ? 1 : 0; });
@@ -130,6 +207,8 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_commands() {
 }
 EMSCRIPTEN_KEEPALIVE const char* voxec_invoke(const char* request) {
     return protect([&]{
+        // Commands may mutate a grid through any of its handles.
+        ++layout_epoch;
         auto input=json::parse(request);
         const auto name=input.at("name").get<std::string>();
         if(name=="free") throw std::invalid_argument("Release objects using dispose()");
@@ -216,6 +295,54 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_grid_has_chunk(uint32_t id,int x,int y,in
         const auto position=make_vec<int64_t>(x,y,z)-value.grid_offset().as<int64_t>();
         if(!(position>=0).all() || !(position.as<size_t>()<value.num_chunks()).all()) return false;
         return value.get_chunk(position.as<size_t>())!=nullptr;
+    });
+}
+EMSCRIPTEN_KEEPALIVE const char* voxec_grid_get_domain(uint32_t id,void* destination,size_t capacity) {
+    return protect([&]() -> json {
+        auto& value=grid(id);
+        domain_components(value);
+        const auto& cached=domain_bounds(id);
+        if(!cached.occupied) return 0;
+        const auto b=cached.occupied_bounds;
+        return copy_domain(value,b[0],b[1]-b[0]+size_t(1),destination,capacity);
+    });
+}
+EMSCRIPTEN_KEEPALIVE const char* voxec_grid_get_domain_chunked(uint32_t id,size_t chunk,void* destination,size_t capacity) {
+    return protect([&]() -> json {
+        auto& value=grid(id);
+        const auto& layout=chunk_layout(id);
+        if(chunk>=layout.domain_chunks.size())
+            throw std::out_of_range("Chunk index outside grid domain");
+        const auto position=layout.domain_chunks[chunk];
+        const auto cs=value.chunk_size();
+        return copy_domain(value,position*cs,make_vec(cs,cs,cs),destination,capacity);
+    });
+}
+EMSCRIPTEN_KEEPALIVE const char* voxec_grid_domain_chunk_count(uint32_t id) {
+    return protect([&]() -> json { return chunk_layout(id).domain_chunks.size(); });
+}
+EMSCRIPTEN_KEEPALIVE const char* voxec_grid_index(uint32_t id,int x,int y,int z) {
+    return protect([&]() -> json {
+        auto& value=grid(id);
+        const auto& cached=domain_bounds(id);
+        if(!cached.occupied) return nullptr;
+        const auto b=cached.occupied_bounds;
+        const auto local=make_vec<int64_t>(x,y,z)-value.grid_offset().as<int64_t>()*int64_t(value.chunk_size());
+        if(!(local>=b[0].as<int64_t>()).all() || !(local<=b[1].as<int64_t>()).all()) return nullptr;
+        return domain_index(local.as<size_t>()-b[0],b[1]-b[0]+size_t(1))*domain_components(value);
+    });
+}
+EMSCRIPTEN_KEEPALIVE const char* voxec_grid_index_chunked(uint32_t id,int x,int y,int z) {
+    return protect([&]() -> json {
+        auto& value=grid(id);
+        const auto cs=value.chunk_size();
+        const auto local=make_vec<int64_t>(x,y,z)-value.grid_offset().as<int64_t>()*int64_t(cs);
+        if(!(local>=0).all() || !(local.as<size_t>()<value.extents()).all()) return nullptr;
+        const auto p=local.as<size_t>(),chunk=p/cs;
+        const auto index=chunk_layout(id).chunk_indices[domain_index(chunk,value.num_chunks())];
+        if(index==std::numeric_limits<size_t>::max()) return nullptr;
+        return json::array({uint64_t(index),
+            domain_index(p-chunk*cs,make_vec(cs,cs,cs))*domain_components(value)});
     });
 }
 EMSCRIPTEN_KEEPALIVE const char* voxec_grid_get(uint32_t id,int x,int y,int z) {
