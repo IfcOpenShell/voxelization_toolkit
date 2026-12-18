@@ -7,15 +7,19 @@ export interface ProgressEvent {
 export type BufferInput = ArrayBuffer | ArrayBufferView;
 export type DomainArray = Uint8Array | Uint32Array | Float32Array;
 export type Argument = number | string | string[] | BufferInput | VoxelGrid | null;
+export interface VoxelDescriptor { name: string; bits: number; }
 export interface GridInfo {
   voxelSize: number; chunkSize: number; valueBits: number; count: number;
   origin: number[]; extents: number[]; gridOffset: number[];
   occupiedBounds: [number[], number[]] | null;
+  valueType: VoxelDescriptor;
 }
 export class VoxelGrid {
   private constructor();
   readonly disposed: boolean;
   info(): GridInfo;
+  valueType(): VoxelDescriptor;
+  hasValueType(descriptor: VoxelDescriptor): boolean;
   /** Inclusive occupied bounds in global voxel indices, or null when empty. */
   occupiedBounds(): [number[], number[]] | null;
   count(): number;

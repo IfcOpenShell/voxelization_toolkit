@@ -12,6 +12,19 @@ beforeAll(async()=>{ toolkit=await initVoxelization({voxelSize:.25,chunkSize:4})
 afterEach(()=>{ for(const value of owned) value.dispose(); owned=[]; expect(toolkit.liveHandles).toBe(0); });
 
 describe('compiled WASM command registry',()=>{
+  it('exposes semantic descriptors independently of storage size',()=>{
+    for(const [type,bits] of [['bit',1],['uint8',8],['uint32',32],['normal_curvature',64]]) {
+      const grid=cube({type});
+      const descriptor={name:type,bits};
+      expect(grid.valueType()).toEqual(descriptor);
+      expect(grid.info().valueType).toEqual(descriptor);
+      expect(grid.hasValueType(descriptor)).toBe(true);
+      expect(grid.hasValueType({name:'different_type',bits})).toBe(false);
+      expect(grid.hasValueType({name:type,bits:bits+1})).toBe(false);
+      const copied=keep(toolkit.run('copy',[grid]));
+      expect(copied.hasValueType(descriptor)).toBe(true);
+    }
+  });
   it('filters normal directions using a strict sense-agnostic dot predicate',()=>{
     const source=cube(),normals=keep(toolkit.run('normal_estimate',[source,2]));
     const positive=keep(toolkit.run('filter_normal',[normals],{nx:0,ny:0,nz:2,tol:.15}));

@@ -24,7 +24,7 @@ public:
 		}
 
 		uint32_t v = 1;
-		const bool use_count = storage->value_bits() == 32;
+		const bool use_count = storage->has_value_type(voxel_uint32_t{});
 
 		chunked_voxel_storage* swepts = storage->copy();
 		auto bounds = storage->bounds();

@@ -96,7 +96,8 @@ private:
     chunked_voxel_storage* base_ = nullptr;
     void initialize_chunks() {
         if (!chunk_size_ || d_ <= 0) throw std::invalid_argument("Invalid voxel or chunk size");
-        if (format_.bits != 1 && format_.bits != 8 && format_.bits != 32 && format_.bits != 64)
+        if (!has_value_type(bit_t{}) && !has_value_type(voxel_uint8_t{}) &&
+            !has_value_type(voxel_uint32_t{}) && !has_value_type(normal_and_curvature_t{}))
             throw std::invalid_argument("Unsupported voxel format");
         if (total_nchunks_ > owned_chunks_.max_size()) throw std::length_error("Chunk directory too large");
         owned_chunks_.resize(total_nchunks_, nullptr);
@@ -240,7 +241,7 @@ private:
 			// std::cout << "boolean operatoin of chunk " << ijk.format() << " " << css[Sa] << " " << css[Sb] << std::endl;  
 
 			if (mode == OP_UNION) {
-				if (Sb == CK_FULL && get_chunk(n, ijk) == nullptr && b->value_bits() == 1) {
+				if (Sb == CK_FULL && get_chunk(n, ijk) == nullptr && b->has_value_type(bit_t{})) {
 					n->create_constant((ijk - left).as<size_t>(), 1U);
 					continue;
 				} else if (Sb == CK_EMPTY) {
@@ -248,7 +249,7 @@ private:
 						set_chunk(n, ijk, a->copy(n->next_slot()));
 					}
 					continue;
-				} else if ((Sa == CK_EMPTY || Sb == CK_FULL) && n->value_bits() == b->value_bits()) {
+				} else if ((Sa == CK_EMPTY || Sb == CK_FULL) && n->has_value_type(b->value_type())) {
 					// When copying from b we need to check whether datatypes match
 					set_chunk(n, ijk, b->copy(n->next_slot()));
 					continue;
@@ -276,7 +277,7 @@ private:
 						set_chunk(n, ijk, a->copy(n->next_slot()));
 					}
 					continue;
-				} else if (Sa == CK_FULL && n->value_bits() == b->value_bits()) {
+				} else if (Sa == CK_FULL && n->has_value_type(b->value_type())) {
 					set_chunk(n, ijk, b->copy(n->next_slot()));
 					continue;
 				}
@@ -551,7 +552,9 @@ public:
             for (size_t i = 0; i < total_nchunks_; ++i) delete chunks_[i];
         }
     }
-    int value_bits() const { return static_cast<int>(format_.bits); }
+    voxel_desc_t value_type() const { return format_; }
+    bool has_value_type(const voxel_desc_t& desc) const { return format_==desc; }
+    int value_bits() const { return static_cast<int>(format_.get_size_in_bits()); }
     vec_n<3, size_t> extents() const { return make_vec(dimx_, dimy_, dimz_); }
     const std::array<vec_n<3, size_t>, 2>& original_bounds() const { return base_ ? base_->bounds() : bounds(); }
     chunked_voxel_storage* base() const { return base_; }
@@ -565,8 +568,8 @@ public:
         return result.release();
     }
     chunked_voxel_storage* copy_as(voxel_desc_t* fmt, void* = nullptr) const {
-        if (fmt->bits == format_.bits) return copy();
-        if (fmt->bits != 1) throw std::runtime_error("Only conversion to bits is supported");
+        if (has_value_type(*fmt)) return copy();
+        if (*fmt != bit_t{}) throw std::runtime_error("Only conversion to bits is supported");
         auto result = std::unique_ptr<chunked_voxel_storage>(empty_copy_as(fmt));
         for (size_t i = 0; i < total_nchunks_; ++i) if (chunks_[i]) result->chunks_[i] = chunks_[i]->copy_as(fmt);
         return result.release();
@@ -576,14 +579,11 @@ public:
         auto& c = chunks_[ijk.get(0) + ijk.get(1) * nchunksx_ + ijk.get(2) * nchunksx_ * nchunksy_];
         if (!c) {
             auto O = origin_ + (ijk * chunk_size_).as<double>() * d_;
-            switch (value_bits()) {
-            case 1: c = new continuous_voxel_storage<bit_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); break;
-            case 8: c = new continuous_voxel_storage<voxel_uint8_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); break;
-            case 32: c = new continuous_voxel_storage<voxel_uint32_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); break;
-            case 64: c = new continuous_voxel_storage<normal_and_curvature_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); break;
-
-            default: throw std::runtime_error("Unsupported voxel format");
-            }
+            if (has_value_type(bit_t{})) { c = new continuous_voxel_storage<bit_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); }
+            else if (has_value_type(voxel_uint8_t{})) { c = new continuous_voxel_storage<voxel_uint8_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); }
+            else if (has_value_type(voxel_uint32_t{})) { c = new continuous_voxel_storage<voxel_uint32_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); }
+            else if (has_value_type(normal_and_curvature_t{})) { c = new continuous_voxel_storage<normal_and_curvature_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); }
+            else { throw std::runtime_error("Unsupported voxel format"); }
         }
         return c;
     }
@@ -596,12 +596,11 @@ public:
     void merge_chunk_occupancy(const vec_n<3, size_t>& index, const unsigned char* mask) {
         auto c = get_chunk(index);
         if (!c || !c->is_explicit()) throw std::logic_error("Occupancy import requires a continuous chunk");
-        switch (value_bits()) {
-        case 1: static_cast<continuous_voxel_storage<bit_t>*>(c)->merge_occupancy(mask); break;
-        case 8: static_cast<continuous_voxel_storage<voxel_uint8_t>*>(c)->merge_occupancy(mask); break;
-        case 32: static_cast<continuous_voxel_storage<voxel_uint32_t>*>(c)->merge_occupancy(mask); break;
-        case 64: static_cast<continuous_voxel_storage<normal_and_curvature_t>*>(c)->merge_occupancy(mask); break;
-        }
+        if (has_value_type(bit_t{})) { static_cast<continuous_voxel_storage<bit_t>*>(c)->merge_occupancy(mask); }
+        else if (has_value_type(voxel_uint8_t{})) { static_cast<continuous_voxel_storage<voxel_uint8_t>*>(c)->merge_occupancy(mask); }
+        else if (has_value_type(voxel_uint32_t{})) { static_cast<continuous_voxel_storage<voxel_uint32_t>*>(c)->merge_occupancy(mask); }
+        else if (has_value_type(normal_and_curvature_t{})) { static_cast<continuous_voxel_storage<normal_and_curvature_t>*>(c)->merge_occupancy(mask); }
+        else { throw std::runtime_error("Unsupported voxel format"); }
     }
 
     static chunked_voxel_storage* make(chunked_voxel_storage* source, size_t i, size_t n) {
@@ -646,6 +645,8 @@ public:
 
 	void set_chunk(const vec_n<3, size_t>& ijk, voxel_chunk* s) {
 		validate_chunk_index(ijk);
+        if(s && !has_value_type(s->value_type()))
+            throw std::invalid_argument("Chunk value type does not match storage");
 		const size_t& i = ijk.get<0>();
 		const size_t& j = ijk.get<1>();
 		const size_t& k = ijk.get<2>();
@@ -743,13 +744,11 @@ public:
     void create_constant(vec_n<3, size_t> c, size_t value) {
         if (get_chunk(c)) throw std::runtime_error("Chunk already exists");
         auto O = origin_ + (c * chunk_size_).as<double>() * d_;
-        switch (value_bits()) {
-        case 1: set_chunk(c, new constant_voxel_storage<bit_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); break;
-        case 8: set_chunk(c, new constant_voxel_storage<voxel_uint8_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); break;
-        case 32: set_chunk(c, new constant_voxel_storage<voxel_uint32_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); break;
-        case 64: set_chunk(c, new constant_voxel_storage<normal_and_curvature_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); break;
-        default: throw std::runtime_error("Unsupported voxel format");
-        }
+        if (has_value_type(bit_t{})) { set_chunk(c, new constant_voxel_storage<bit_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); }
+        else if (has_value_type(voxel_uint8_t{})) { set_chunk(c, new constant_voxel_storage<voxel_uint8_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); }
+        else if (has_value_type(voxel_uint32_t{})) { set_chunk(c, new constant_voxel_storage<voxel_uint32_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); }
+        else if (has_value_type(normal_and_curvature_t{})) { set_chunk(c, new constant_voxel_storage<normal_and_curvature_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); }
+        else { throw std::runtime_error("Unsupported voxel format"); }
     }
 
 
@@ -768,13 +767,11 @@ public:
         return true;
     }
     bool create_plane_primitive(vec_n<3, size_t> c, size_t axis, size_t offset) {
-        switch (value_bits()) {
-        case 1: return create_plane<bit_t>(c, axis, offset);
-        case 8: return create_plane<voxel_uint8_t>(c, axis, offset);
-        case 32: return create_plane<voxel_uint32_t>(c, axis, offset);
-        case 64: return create_plane<normal_and_curvature_t>(c, axis, offset);
-        default: throw std::runtime_error("Unsupported voxel format");
-        }
+        if (has_value_type(bit_t{})) { return create_plane<bit_t>(c, axis, offset); }
+        else if (has_value_type(voxel_uint8_t{})) { return create_plane<voxel_uint8_t>(c, axis, offset); }
+        else if (has_value_type(voxel_uint32_t{})) { return create_plane<voxel_uint32_t>(c, axis, offset); }
+        else if (has_value_type(normal_and_curvature_t{})) { return create_plane<normal_and_curvature_t>(c, axis, offset); }
+        else { throw std::runtime_error("Unsupported voxel format"); }
     }
 
 

@@ -33,6 +33,11 @@ Z varying fastest. Bits and uint8 values use `Uint8Array` (bits are unpacked to
 components per voxel: nx, ny, nz, curvature.
 Empty grids return an empty array of the corresponding type.
 
+`grid.valueType()` returns the semantic descriptor `{name, bits}`, also available
+as `grid.info().valueType`. `grid.hasValueType({name: 'normal_curvature', bits: 64})`
+checks the descriptor rather than treating a bit width as a type identifier.
+`info().valueBits` remains available for storage-size reporting.
+
 `grid.getDomainChunked()` (alias `get_domain_chunked()`) returns a list of typed
 arrays for allocated chunks in XYZ order. Unallocated chunks are omitted;
 allocated zero chunks are included. Each chunk array covers its full cubic

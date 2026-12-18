@@ -137,7 +137,7 @@ set(LIBVOXELIZER_HEADER_FILES operation_progress.h progress_writer.h dim3.h swee
 list(APPEND LIBVOXELIZER_HEADER_FILES voxel_triangles.h triangle_voxelizer.h voxelizer_options.h hierarchical_traversal.h backend_plugin.h binary_buffer.h indexed_geometry.h)
 set(LIBVOXELIZER_SOURCE_FILES offset.cpp operation_progress.cpp tribox3.cpp polyfill.cpp progress_writer.cpp storage.cpp factory.cpp json_logger.cpp backend_loader.cpp triangle_voxelizer.cpp voxel_triangles.cpp hierarchical_traversal.cpp indexed_geometry.cpp)
 list(APPEND LIBVOXELIZER_SOURCE_FILES single_pass_voxelizer.cpp storage_arena.cpp)
-list(APPEND LIBVOXELIZER_HEADER_FILES storage_arena.h)
+list(APPEND LIBVOXELIZER_HEADER_FILES storage_arena.h voxel_descriptor.h)
 if(NOT OCCT_SUPPORT)
     list(REMOVE_ITEM LIBVOXELIZER_SOURCE_FILES voxel_triangles.cpp)
 endif()

@@ -218,7 +218,7 @@ public:
 
 				if (volume.value == PRODUCT_ID) {
 					// @todo this still needs to be generalized
-					if (voxels_->value_bits() != 32) {
+					if (!voxels_->has_value_type(voxel_uint32_t{})) {
 						throw std::runtime_error("Unable to assign product ids to this voxel value type");
 					}
 

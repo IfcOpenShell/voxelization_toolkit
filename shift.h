@@ -17,7 +17,7 @@ public:
 
 		auto dxyz = make_vec<long>(dx, dy, dz);
 
-		bool use_value = storage->value_bits() == 32;
+		bool use_value = storage->has_value_type(voxel_uint32_t{});
 
 		if (use_value) {
 			uint32_t v;

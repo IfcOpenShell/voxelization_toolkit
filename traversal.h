@@ -499,7 +499,7 @@ namespace {
 			v([output, storage_copy, &val](const tagged_index& pos) {
 				if (pos.which == tagged_index::VOXEL) {
 					// @todo set value in case of non-bit
-					if (output->value_bits() == 1) {
+					if (output->has_value_type(bit_t{})) {
 						output->Set(pos.pos);
 					} else {
 						storage_copy->Get(pos.pos, &val);

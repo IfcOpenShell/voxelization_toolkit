@@ -118,11 +118,9 @@ chunked_voxel_storage& grid(uint32_t id) {
     return **value;
 }
 size_t domain_components(const chunked_voxel_storage& value) {
-    switch(value.value_bits()) {
-    case 1: case 8: case 32: return 1;
-    case normal_and_curvature_t::size_in_bits: return 4;
-    default: throw std::invalid_argument("Unsupported domain value format");
-    }
+    if(value.has_value_type(bit_t{}) || value.has_value_type(voxel_uint8_t{}) || value.has_value_type(voxel_uint32_t{})) return 1;
+    if(value.has_value_type(normal_and_curvature_t{})) return 4;
+    throw std::invalid_argument("Unsupported domain value format");
 }
 uint64_t domain_index(const vec_n<3,size_t>& p,const vec_n<3,size_t>& shape) {
     return (uint64_t(p.get(0))*shape.get(1)+p.get(1))*shape.get(2)+p.get(2);
@@ -158,7 +156,7 @@ entry& chunk_layout(uint32_t id) {
 size_t copy_domain(chunked_voxel_storage& value,const vec_n<3,size_t>& lo,
                    const vec_n<3,size_t>& shape,void* destination,size_t capacity) {
     const auto components=domain_components(value);
-    const size_t scalar_bytes=value.value_bits()==1 || value.value_bits()==8 ? 1 : 4;
+    const size_t scalar_bytes=value.has_value_type(bit_t{}) || value.has_value_type(voxel_uint8_t{}) ? 1 : 4;
     size_t bytes=components*scalar_bytes;
     for(size_t a=0;a<3;++a) {
         const auto n=shape.get(a);
@@ -173,9 +171,9 @@ size_t copy_domain(chunked_voxel_storage& value,const vec_n<3,size_t>& lo,
     for(size_t y=lo.get(1);y<hi.get(1);++y)
     for(size_t z=lo.get(2);z<hi.get(2);++z) {
         const auto p=make_vec(x,y,z);
-        if(value.value_bits()==1) { *out++=value.Get(p)?1:0; }
-        else if(value.value_bits()==8) { uint8_t v=0;value.Get(p,&v);*out++=v; }
-        else if(value.value_bits()==32) { uint32_t v=0;value.Get(p,&v);std::memcpy(out,&v,4);out+=4; }
+        if(value.has_value_type(bit_t{})) { *out++=value.Get(p)?1:0; }
+        else if(value.has_value_type(voxel_uint8_t{})) { uint8_t v=0;value.Get(p,&v);*out++=v; }
+        else if(value.has_value_type(voxel_uint32_t{})) { uint32_t v=0;value.Get(p,&v);std::memcpy(out,&v,4);out+=4; }
         else {
             normal_and_curvature_t::storage_type v;value.Get(p,&v);
             const auto decoded=v.convert<float>();
@@ -283,6 +281,7 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_grid_info(uint32_t id) {
         }
         return json{{"voxelSize",value.voxel_size()},{"chunkSize",value.chunk_size()},
             {"occupiedBounds",bounds},
+            {"valueType",{{"name",value.value_type().name()},{"bits",value.value_type().get_size_in_bits()}}},
             {"valueBits",value.value_bits()},{"count",value.count()},
             {"origin",{origin.get(0),origin.get(1),origin.get(2)}},
             {"extents",{extent.get(0),extent.get(1),extent.get(2)}},
@@ -351,9 +350,10 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_grid_get(uint32_t id,int x,int y,int z) {
         auto position=make_vec<int64_t>(x,y,z)-value.grid_offset().as<int64_t>()*int64_t(value.chunk_size());
         if(!(position>=0).all() || !(position.as<size_t>()<value.extents()).all()) return nullptr;
         auto index=position.as<size_t>();
-        if(value.value_bits()==1) return value.Get(index);
-        if(value.value_bits()==8) { uint8_t result=0; value.Get(index,&result); return result; }
-        if(value.value_bits()==32) { uint32_t result=0; value.Get(index,&result); return result; }
+        if(value.has_value_type(bit_t{})) return value.Get(index);
+        if(value.has_value_type(voxel_uint8_t{})) { uint8_t result=0; value.Get(index,&result); return result; }
+        if(value.has_value_type(voxel_uint32_t{})) { uint32_t result=0; value.Get(index,&result); return result; }
+        if(!value.has_value_type(normal_and_curvature_t{})) throw std::invalid_argument("Unsupported voxel value type");
         normal_and_curvature_t::storage_type result;
         value.Get(index,&result);
         if(!result) return nullptr;
@@ -369,7 +369,7 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_grid_normal_samples(uint32_t id,int32_t* 
             emit_progress(e.command.c_str(),e.phase.c_str(),e.completed,e.total,e.fraction);
         }) : voxel_progress::callback{});
         auto& value=grid(id);
-        if(value.value_bits()!=64) throw std::invalid_argument("normalSamples requires a normal/curvature grid");
+        if(!value.has_value_type(normal_and_curvature_t{})) throw std::invalid_argument("normalSamples requires a normal/curvature grid");
         if(capacity < value.count()) throw std::invalid_argument("Sample buffer is too small");
         if(capacity && (!coordinates || !normals)) throw std::invalid_argument("Null sample buffer");
         const auto offset=value.grid_offset().as<int64_t>()*int64_t(value.chunk_size());
@@ -394,8 +394,8 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_grid_normal_samples(uint32_t id,int32_t* 
 EMSCRIPTEN_KEEPALIVE const char* voxec_grid_values_at(uint32_t id,const int32_t* coordinates,uint32_t* values,size_t count) {
     return protect([&]() -> json {
         auto& value=grid(id);
-        const auto bits=value.value_bits();
-        if(bits!=1 && bits!=8 && bits!=32) throw std::invalid_argument("valuesAt requires a bit or integer grid");
+        if(!value.has_value_type(bit_t{}) && !value.has_value_type(voxel_uint8_t{}) && !value.has_value_type(voxel_uint32_t{}))
+            throw std::invalid_argument("valuesAt requires a bit or integer grid");
         if(count && (!coordinates || !values)) throw std::invalid_argument("Null coordinate/value buffer");
         voxel_progress::scope progress_scope("values_at",progress_enabled() ? voxel_progress::callback([](const voxel_progress::event& e) {
             emit_progress(e.command.c_str(),e.phase.c_str(),e.completed,e.total,e.fraction);
@@ -408,8 +408,8 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_grid_values_at(uint32_t id,const int32_t*
             values[i]=0;
             if(!(local>=0).all() || !(local.as<size_t>()<value.extents()).all()) continue;
             const auto p=local.as<size_t>();
-            if(bits==1) values[i]=value.Get(p)?1U:0U;
-            else if(bits==8) {uint8_t v=0;value.Get(p,&v);values[i]=v;}
+            if(value.has_value_type(bit_t{})) values[i]=value.Get(p)?1U:0U;
+            else if(value.has_value_type(voxel_uint8_t{})) {uint8_t v=0;value.Get(p,&v);values[i]=v;}
             else value.Get(p,values+i);
         }
         progress.finish();

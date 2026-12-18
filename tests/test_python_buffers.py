@@ -58,6 +58,16 @@ class BufferVoxelization(unittest.TestCase):
     def test_filter_normal(self):
         source=self.mesh(array.array('f',VERTICES),array.array('I',INDICES))
         normals=voxec.run('normal_estimate',source,2)
+        descriptor=normals.value_type()
+        self.assertEqual(descriptor.name(),'normal_curvature')
+        self.assertEqual(descriptor.get_size_in_bits(),64)
+        self.assertTrue(normals.has_value_type(descriptor))
+        self.assertFalse(source.has_value_type(descriptor))
+        self.assertEqual(source.value_type().name(),'bit')
+        detached=normals.value_type()
+        detached.bits=32
+        self.assertFalse(normals.has_value_type(detached))
+        self.assertEqual(normals.value_type().get_size_in_bits(),64)
         positive=voxec.run('filter_normal',normals,nx=0,ny=0,nz=2,tol=.15)
         negative=voxec.run('filter_normal',normals,nx=0.,ny=0.,nz=-2.,tol=.15)
         self.assertGreater(voxec.run('count',positive),0)

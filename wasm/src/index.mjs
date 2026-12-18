@@ -21,10 +21,10 @@ class WasmValue {
     if (value.id) { value.owner.module._voxec_release(value.id); value.id = 0; }
   }
 }
-function domainFormat(bits) {
-  if (bits === 1 || bits === 8) return { ArrayType: Uint8Array, components: 1 };
-  if (bits === 32) return { ArrayType: Uint32Array, components: 1 };
-  if (bits === 64) return { ArrayType: Float32Array, components: 4 };
+function domainFormat(type) {
+  if (type.name === 'bit' || type.name === 'uint8') return { ArrayType: Uint8Array, components: 1 };
+  if (type.name === 'uint32') return { ArrayType: Uint32Array, components: 1 };
+  if (type.name === 'normal_curvature') return { ArrayType: Float32Array, components: 4 };
   throw new TypeError('Unsupported domain value format');
 }
 function checkedDomainLength(shape, components, bytesPerElement) {
@@ -42,7 +42,7 @@ export class VoxelGrid extends WasmValue {
   getDomain() {
     const value = states.get(this), { id } = state(this, value.owner);
     const owner = value.owner, module = owner.module, info = this.info();
-    const { ArrayType, components } = domainFormat(info.valueBits);
+    const { ArrayType, components } = domainFormat(info.valueType);
     if (!info.occupiedBounds) return new ArrayType(0);
     const [lo, hi] = info.occupiedBounds;
     const length = checkedDomainLength(hi.map((v, a) => v - lo[a] + 1), components, ArrayType.BYTES_PER_ELEMENT);
@@ -59,7 +59,7 @@ export class VoxelGrid extends WasmValue {
   getDomainChunked() {
     const value = states.get(this), { id } = state(this, value.owner);
     const owner = value.owner, module = owner.module, info = this.info();
-    const { ArrayType, components } = domainFormat(info.valueBits);
+    const { ArrayType, components } = domainFormat(info.valueType);
     const count = owner.json(module._voxec_grid_domain_chunk_count(id));
     if (!count) return [];
     const length = checkedDomainLength([info.chunkSize, info.chunkSize, info.chunkSize], components, ArrayType.BYTES_PER_ELEMENT);
@@ -111,7 +111,7 @@ export class VoxelGrid extends WasmValue {
     const value = states.get(this); const { id } = state(this, value.owner);
     const owner = value.owner, module = owner.module;
     const info = this.info();
-    if (info.valueBits !== 64) throw new TypeError('normalSamples requires a normal/curvature grid');
+    if (info.valueType.name !== 'normal_curvature') throw new TypeError('normalSamples requires a normal/curvature grid');
     const n = info.count;
     const width = 4;
     const bytes = n * (12 + width*4);
@@ -129,6 +129,11 @@ export class VoxelGrid extends WasmValue {
   info() {
     const value = states.get(this); const { id } = state(this, value.owner);
     return value.owner.json(value.owner.module._voxec_grid_info(id));
+  }
+  valueType() { return this.info().valueType; }
+  hasValueType(descriptor) {
+    const type = this.valueType();
+    return type.name === descriptor?.name && type.bits === descriptor?.bits;
   }
   /** Inclusive occupied bounds in global voxel indices, or null when empty. */
   occupiedBounds() { return this.info().occupiedBounds; }

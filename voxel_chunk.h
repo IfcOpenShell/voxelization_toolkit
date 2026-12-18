@@ -5,6 +5,7 @@
 #include "dim3.h"
 #include "factory.h"
 #include "storage_arena.h"
+#include "voxel_descriptor.h"
 
 #include <set>
 #include <cmath>
@@ -37,12 +38,6 @@
 
 #define END_LOOP }}}}
 
-struct voxel_desc_t {
-    size_t bits;
-    explicit constexpr voxel_desc_t(size_t n = 1) : bits(n) {}
-    constexpr size_t get_size_in_bits() const { return bits; }
-};
-
 struct bit_t : public voxel_desc_t {
 	typedef bool value_type;
 	typedef bool value_type_non_ref;
@@ -51,7 +46,7 @@ struct bit_t : public voxel_desc_t {
 	static const int max_value = 1;
 	static const size_t size_in_bits = 1;
 
-	bit_t() : voxel_desc_t(size_in_bits) {}
+	bit_t() : voxel_desc_t(typeid(bit_t),"bit",size_in_bits) {}
 };
 
 struct voxel_uint8_t : public voxel_desc_t {
@@ -62,7 +57,7 @@ struct voxel_uint8_t : public voxel_desc_t {
 	static const int max_value = 255;
 	static const size_t size_in_bits = 8;
 
-	voxel_uint8_t() : voxel_desc_t(size_in_bits) {}
+	voxel_uint8_t() : voxel_desc_t(typeid(voxel_uint8_t),"uint8",size_in_bits) {}
 };
 
 struct voxel_uint32_t : public voxel_desc_t {
@@ -73,7 +68,7 @@ struct voxel_uint32_t : public voxel_desc_t {
 	static const int max_value = std::numeric_limits<uint32_t>::max();
 	static const size_t size_in_bits = 32;
 
-	voxel_uint32_t() : voxel_desc_t(size_in_bits) {}
+	voxel_uint32_t() : voxel_desc_t(typeid(voxel_uint32_t),"uint32",size_in_bits) {}
 };
 
 template <typename T>
@@ -157,7 +152,7 @@ struct normal_and_curvature_t : public voxel_desc_t {
 	static const int max_value = std::numeric_limits<uint32_t>::max();
 	static const size_t size_in_bits = sizeof(normal_and_curvature<int16_t>) * 8;
 
-	normal_and_curvature_t() : voxel_desc_t(size_in_bits) {}
+	normal_and_curvature_t() : voxel_desc_t(typeid(normal_and_curvature_t),"normal_curvature",size_in_bits) {}
 };
 
 enum file_part {
@@ -183,7 +178,9 @@ public:
 		bounds_[1] = make_vec(mi, mi, mi);
 	}
 
-	virtual int value_bits() const { return 1; }
+	virtual voxel_desc_t value_type() const = 0;
+    bool has_value_type(const voxel_desc_t& desc) const { return value_type()==desc; }
+    int value_bits() const { return static_cast<int>(value_type().get_size_in_bits()); }
 
 	virtual ~voxel_chunk() {}
 
@@ -394,7 +391,7 @@ private:
 
 	}
 public:
-	virtual int value_bits() const { return T::size_in_bits; }
+	virtual voxel_desc_t value_type() const { return T{}; }
 
 	continuous_voxel_storage(double ox, double oy, double oz, double d, size_t dimx, size_t dimy, size_t dimz, void* location=nullptr)
 		: regular_voxel_chunk(ox, oy, oz, d, dimx, dimy, dimz)
@@ -468,7 +465,7 @@ public:
 	}
 
 	voxel_chunk* copy_as(voxel_desc_t* fmt, void* location = nullptr) const {
-		if (fmt->get_size_in_bits() == 1) {
+		if (*fmt == bit_t{}) {
 			continuous_voxel_storage<bit_t>* c = new continuous_voxel_storage<bit_t>(ox_, oy_, oz_, d_, dimx_, dimy_, dimz_, location);
 			BEGIN_LOOP(size_t(0), dimx_, 0U, dimy_, 0U, dimz_)
 				if (Get(ijk)) {
@@ -599,7 +596,7 @@ public:
 
 	void boolean_union_inplace(const voxel_chunk* other_) {
 		const continuous_voxel_storage<T>* other = (const continuous_voxel_storage<T>*) other_;
-		if (this->value_bits() == other_->value_bits()) {
+		if (this->has_value_type(other_->value_type())) {
 			for (size_t i = 0; i < size(); ++i) {
 				if (T::size_in_bits < 8U) {
 					data_[i] |= other->data_[i];
@@ -607,7 +604,7 @@ public:
 					data_[i] = other->data_[i];
 				}
 			}
-		} else if (this->value_bits() == 32 && other_->value_bits() == 1) {
+		} else if (this->has_value_type(voxel_uint32_t{}) && other_->has_value_type(bit_t{})) {
 			throw std::runtime_error("Not implemented");
 		} else {
 			throw std::runtime_error("Not implemented");
@@ -627,7 +624,7 @@ public:
 
 	void boolean_subtraction_inplace(const voxel_chunk* other_) {
 		const continuous_voxel_storage<T>* other = (const continuous_voxel_storage<T>*) other_;
-		if (this->value_bits() == other_->value_bits()) {
+		if (this->has_value_type(other_->value_type())) {
 			for (size_t i = 0; i < size(); ++i) {
 				if (T::size_in_bits < 8U) {
 					data_[i] &= ~other->data_[i];
@@ -635,7 +632,7 @@ public:
 					data_[i] = 0;
 				}
 			}
-		} else if (this->value_bits() == 32 && other_->value_bits() == 1) {
+		} else if (this->has_value_type(voxel_uint32_t{}) && other_->has_value_type(bit_t{})) {
 			uint32_t zero = 0;
 			BEGIN_LOOP(size_t(0), dimx_, 0U, dimy_, 0U, dimz_)
 				if (other_->Get(ijk)) {
@@ -655,12 +652,12 @@ public:
 	}
 
 	void boolean_intersection_inplace(const voxel_chunk* other_) {
-		if (this->value_bits() == other_->value_bits()) {
+		if (this->has_value_type(other_->value_type())) {
 			const continuous_voxel_storage<T>* other = (const continuous_voxel_storage<T>*) other_;
 			for (size_t i = 0; i < size(); ++i) {
 				data_[i] &= other->data_[i];
 			}
-		} else if (this->value_bits() == 32 && other_->value_bits() == 1) {
+		} else if (this->has_value_type(voxel_uint32_t{}) && other_->has_value_type(bit_t{})) {
 			uint32_t zero = 0;
 			BEGIN_LOOP(size_t(0), dimx_, 0U, dimy_, 0U, dimz_)
 				if (!other_->Get(ijk)) {
@@ -721,7 +718,7 @@ private:
 	}
 
 public:
-	virtual int value_bits() const { return T::size_in_bits; }
+	virtual voxel_desc_t value_type() const { return T{}; }
 
 	planar_voxel_storage(double ox, double oy, double oz, double d, size_t dimx, size_t dimy, size_t dimz, size_t axis, size_t offset)
 		: regular_voxel_chunk(ox, oy, oz, d, dimx, dimy, dimz)
@@ -743,7 +740,7 @@ public:
 	}
 
 	voxel_chunk* copy_as(voxel_desc_t* fmt, void* location = nullptr) const {
-		if (fmt->get_size_in_bits() == 1) {
+		if (*fmt == bit_t{}) {
 			auto* c = new planar_voxel_storage<bit_t>(ox_, oy_, oz_, d_, dimx_, dimy_, dimz_, axis_, *offsets_.begin());
 			for (auto it = offsets_.begin(); it != offsets_.end(); ++it) {
 				c->add(*it);
@@ -897,7 +894,7 @@ class constant_voxel_storage : public regular_voxel_chunk {
 protected:
 	size_t value_;
 public:
-	virtual int value_bits() const { return T::size_in_bits; }
+	virtual voxel_desc_t value_type() const { return T{}; }
 
 	constant_voxel_storage(double ox, double oy, double oz, double d, size_t dimx, size_t dimy, size_t dimz, size_t value)
 		: regular_voxel_chunk(ox, oy, oz, d, dimx, dimy, dimz)
@@ -918,7 +915,7 @@ public:
 	}
 
 	voxel_chunk* copy_as(voxel_desc_t* fmt, void* location = nullptr) const {
-		if (fmt->get_size_in_bits() == 1) {
+		if (*fmt == bit_t{}) {
 			return new constant_voxel_storage<bit_t>(ox_, oy_, oz_, d_, dimx_, dimy_, dimz_, value_ > 1 ? 1 : value_);
 		} else {
 			throw std::runtime_error("Not implemented");

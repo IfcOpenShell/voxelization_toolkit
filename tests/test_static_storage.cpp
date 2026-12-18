@@ -4,6 +4,46 @@
 #include <memory>
 #include <type_traits>
 
+namespace {
+struct test_uint64_t : voxel_desc_t {
+    using storage_type=uint64_t;
+    using value_type=const uint64_t&;
+    using value_type_non_ref=uint64_t;
+    static constexpr size_t size_in_bits=64;
+    static constexpr uint64_t min_value=0;
+    static constexpr uint64_t max_value=UINT64_MAX;
+    test_uint64_t() : voxel_desc_t(typeid(test_uint64_t),"test_uint64",size_in_bits) {}
+};
+}
+
+TEST(StaticStorage, DescriptorIdentityIsIndependentOfWidth) {
+    normal_and_curvature_t normals;
+    test_uint64_t scalar;
+    voxel_desc_t sliced=normals;
+    EXPECT_EQ(sliced,normals);
+    EXPECT_STREQ(sliced.name(),"normal_curvature");
+    EXPECT_EQ(sliced.get_size_in_bits(),scalar.get_size_in_bits());
+    EXPECT_NE(sliced,scalar);
+    // Even matching display names cannot make distinct C++ types equivalent.
+    voxel_desc_t renamed(typeid(test_uint64_t),"normal_curvature",64);
+    EXPECT_NE(renamed,normals);
+    continuous_voxel_storage<test_uint64_t> a(0,0,0,1,4,4,4);
+    continuous_voxel_storage<normal_and_curvature_t> b(0,0,0,1,4,4,4);
+    EXPECT_TRUE(a.has_value_type(scalar));
+    EXPECT_FALSE(a.has_value_type(normals));
+    EXPECT_TRUE(b.has_value_type(normals));
+    EXPECT_FALSE(b.has_value_type(scalar));
+    EXPECT_THROW(a.boolean_union_inplace(&b),std::runtime_error);
+    EXPECT_THROW(a.boolean_subtraction_inplace(&b),std::runtime_error);
+    EXPECT_THROW(a.boolean_intersection_inplace(&b),std::runtime_error);
+    chunked_voxel_storage grid(0,0,0,1,8,8,8,4,sliced);
+    EXPECT_TRUE(grid.has_value_type(normals));
+    EXPECT_FALSE(grid.has_value_type(scalar));
+    EXPECT_THROW(grid.set_chunk(make_vec<size_t>(0,0,0),&a),std::invalid_argument);
+    EXPECT_THROW(grid.copy_as(&scalar),std::runtime_error);
+    EXPECT_THROW((chunked_voxel_storage(0,0,0,1,8,8,8,4,scalar)),std::invalid_argument);
+}
+
 #ifdef WITH_OCCT
 TEST(StaticStorage, HierarchicalTraversalCommand) {
     const auto shape = BRepPrimAPI_MakeBox(gp_Pnt(2.6,2.6,2.6),2.8,2.8,2.8).Shape();
@@ -103,6 +143,9 @@ TEST(StaticStorage, FormatsAndCommandResults) {
         std::unique_ptr<chunked_voxel_storage> copy(
             boost::get<chunked_voxel_storage*>(op_copy<chunked_voxel_storage>{}.invoke(scope)));
         EXPECT_EQ(copy->value_bits(), format.bits);
+        EXPECT_EQ(storage.value_type(),format);
+        EXPECT_TRUE(copy->has_value_type(format));
+        EXPECT_TRUE(copy->get_chunk(make_vec<size_t>(0,0,0))->has_value_type(format));
         EXPECT_EQ(copy->count(), 1);
         EXPECT_TRUE(copy->Get(make_vec<size_t>(1, 2, 3)));
     }
@@ -123,6 +166,8 @@ TEST(StaticStorage, ConstantMaterializationAndConversion) {
     std::unique_ptr<chunked_voxel_storage> copy(storage.copy_as(&bits));
     EXPECT_EQ(copy->count(), 64);
     EXPECT_EQ(copy->get_chunk(make_vec<size_t>(0, 0, 0))->value_bits(), 1);
+    EXPECT_TRUE(copy->has_value_type(bits));
+    EXPECT_TRUE(copy->get_chunk(make_vec<size_t>(0,0,0))->has_value_type(bits));
 }
 
 TEST(StaticStorage, RegionSharesReadsAndPreservesGrid) {

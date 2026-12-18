@@ -255,7 +255,7 @@ namespace {
 				{"chunk_size", (long) csize}
 			};
 
-			if (voxels->value_bits() == 32) {
+			if (voxels->has_value_type(voxel_uint32_t{})) {
 				uint32_t v, mi = std::numeric_limits<uint32_t>::max(), ma = std::numeric_limits<uint32_t>::min();
 				for (auto& ijk : *voxels) {
 					voxels->Get(ijk, &v);
@@ -1036,7 +1036,7 @@ public:
 		
 		auto groups = scope.get_value<Storage*>("groups");
 
-		if (groups->value_bits() != 32) {
+		if (!groups->has_value_type(voxel_uint32_t{})) {
 			throw std::runtime_error("Expected a uint stored dataset for groups");
 		}
 
@@ -1924,10 +1924,10 @@ public:
         const auto field=scope.get_value_or<std::string>("field","value");
         const std::vector<std::string> fields{"nx","ny","nz","curvature"};
         const auto found=std::find(fields.begin(),fields.end(),field);
-        const bool normal=input->value_bits()==normal_and_curvature_t::size_in_bits;
+        const bool normal=input->has_value_type(normal_and_curvature_t{});
         if(normal ? found==fields.end() : field!="value")
             throw std::invalid_argument("filter field must be value for scalar grids or nx, ny, nz, curvature for normal grids");
-        if(!normal && input->value_bits()!=1 && input->value_bits()!=8 && input->value_bits()!=32)
+        if(!normal && !input->has_value_type(bit_t{}) && !input->has_value_type(voxel_uint8_t{}) && !input->has_value_type(voxel_uint32_t{}))
             throw std::invalid_argument("Unsupported filter voxel type");
         boost::optional<double> equal,less,more;
         auto threshold=[&](const char* name,boost::optional<double>& result) {
@@ -1946,14 +1946,14 @@ public:
             if(normal) {
                 input->Get(position,&packed);
                 value=packed.convert<double>().nxyz_curv[std::distance(fields.begin(),found)];
-            } else if(input->value_bits()==1) value=1;
-            else if(input->value_bits()==8) {
+            } else if(input->has_value_type(bit_t{})) value=1;
+            else if(input->has_value_type(voxel_uint8_t{})) {
                 uint8_t byte=0; input->Get(position,&byte); scalar=byte; value=scalar;
             } else { input->Get(position,&scalar); value=scalar; }
             if((equal && value!=*equal) || (less && value>=*less) || (more && value<=*more)) continue;
             if(normal) output->Set(position,&packed);
-            else if(input->value_bits()==1) output->Set(position);
-            else if(input->value_bits()==8) { uint8_t byte=static_cast<uint8_t>(scalar); output->Set(position,&byte); }
+            else if(input->has_value_type(bit_t{})) output->Set(position);
+            else if(input->has_value_type(voxel_uint8_t{})) { uint8_t byte=static_cast<uint8_t>(scalar); output->Set(position,&byte); }
             else output->Set(position,&scalar);
         }
         return output.release();
@@ -1970,7 +1970,7 @@ public:
     }
     symbol_value invoke(const scope_map& scope) const {
         auto* input=scope.get_value<chunked_voxel_storage*>("input");
-        if(!input || input->value_bits()!=normal_and_curvature_t::size_in_bits)
+        if(!input || !input->has_value_type(normal_and_curvature_t{}))
             throw std::invalid_argument("filter_normal requires a normal/curvature grid");
         auto number=[&](const char* name) -> double {
             try { return get_value_<int>(scope.at(name)); }
@@ -2609,7 +2609,7 @@ public:
 			);
 		} else {
 
-			if (voxels->value_bits() == 1) {
+			if (voxels->has_value_type(bit_t{})) {
 				(voxels)->obj_export(ofs, with_components != 0, false, with_vertex_normals);
 			} else {
 				(voxels)->obj_export(ofs, with_components != 0 && use_value != 1, use_value == 1, with_vertex_normals);
@@ -2667,7 +2667,7 @@ namespace {
 	void export_csv_or_obj(int mode, chunked_voxel_storage* voxels, const std::string& filename) {
 		std::ofstream ofs(filename.c_str());
 
-		bool use_value = mode == 0 && (voxels->value_bits() == 32 || voxels->value_bits() == 64);
+		bool use_value = mode == 0 && (voxels->has_value_type(voxel_uint32_t{}) || voxels->has_value_type(normal_and_curvature_t{}));
 
 		auto sz = voxels->voxel_size();
 		auto szl = (long)voxels->chunk_size();
@@ -2681,7 +2681,7 @@ namespace {
 
 		for (auto ijk : *voxels) {
 			if (use_value) {
-				voxels->Get(ijk, voxels->value_bits() == 32 ? (void*)&v : (void*)&v2);
+				voxels->Get(ijk, voxels->has_value_type(voxel_uint32_t{}) ? (void*)&v : (void*)&v2);
 				if (v == 0) {
 					// @todo why is this needed?
 					continue;
@@ -2696,7 +2696,7 @@ namespace {
 				<< xyz.get<2>();
 
 			if (use_value) {
-				if (voxels->value_bits() == 32) {
+				if (voxels->has_value_type(voxel_uint32_t{})) {
 					ofs << sep << v;
 				} else {
 					auto v3 = v2.convert<float>();
@@ -2751,11 +2751,11 @@ public:
 			invoke_function_by_name(scope_copy, function_name);
 		};
 
-		if (voxels->value_bits() == 1) {
+		if (voxels->has_value_type(bit_t{})) {
 			// Invoke by connected component traversal
 
 			connected_components(voxels, fn);
-		} else if (voxels->value_bits() == 32) {
+		} else if (voxels->has_value_type(voxel_uint32_t{})) {
 			// Invoke by uint32 value groups
 
 			// @todo eliminate overlap with group_by()

@@ -222,7 +222,7 @@ std::unique_ptr<chunked_voxel_storage> voxelize_indexed_geometry(const binary_bu
     if(options.method == "volume" && options.ranges) {
         // Preserve typed surface values; fill groups in bit scratch grids, then
         // union occupancy. Group boundaries come exclusively from the caller.
-        if(result->value_bits()!=1) rasterize(triangles,*result);
+        if(!result->has_value_type(bit_t{})) rasterize(triangles,*result);
         const voxel_desc_t bit=bit_t{};
         for(const auto& range:ranges) {
             std::unique_ptr<chunked_voxel_storage> surface(result->empty_copy_as(&bit));
@@ -236,7 +236,7 @@ std::unique_ptr<chunked_voxel_storage> voxelize_indexed_geometry(const binary_bu
         rasterize(triangles,*result);
         if(options.method == "volume" && result->count()) {
             std::unique_ptr<chunked_voxel_storage> filled(traversal_voxel_filler_inverse_with_input()(result.get()));
-            if(result->value_bits() == 1) result=std::move(filled);
+            if(result->has_value_type(bit_t{})) result=std::move(filled);
             else for(auto position:*filled) if(!result->Get(position)) result->Set(position);
         }
     }

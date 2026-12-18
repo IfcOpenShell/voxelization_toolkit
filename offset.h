@@ -92,7 +92,7 @@ public:
 	chunked_voxel_storage * operator()(chunked_voxel_storage* storage) {
 		init_(storage);
 		if constexpr (N == 1 && D == 3) {
-			if (storage->value_bits() == 1 && !storage->base() && storage->chunk_size()%8 == 0) {
+			if (storage->has_value_type(bit_t{}) && !storage->base() && storage->chunk_size()%8 == 0) {
 				voxel_offset::packed(*storage,*output_,[this](float f) { progress(f); });
 				return output_;
 			}

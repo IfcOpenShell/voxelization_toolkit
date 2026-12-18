@@ -1,5 +1,6 @@
 %include "std_string.i"
 %include "exception.i"
+%include "voxel_descriptor.h"
 
 %{
 #include <Python.h>
@@ -111,26 +112,26 @@ std::string configured_storage_dir() { return ::get_storage_dir(); }
 		auto ijk_long = (make_vec<long>(i, j, k) - (acvs_voxels->grid_offset() * acvs_voxels->chunk_size()).as<long>());
 		auto ijk = ijk_long.as<size_t>();
 		if (!(ijk_long >= 0).all() || !(ijk < $self->extents()).all()) {
-			if ($self->value_bits() == 1) {
+			if ($self->has_value_type(bit_t{})) {
 				return PyBool_FromLong(0);			
-			} else if ($self->value_bits() == 32) {
+			} else if ($self->has_value_type(voxel_uint32_t{})) {
 				return PyLong_FromLong(0);
 			} else {
 				Py_INCREF(Py_None);
 				return Py_None;
 			}
 		}
-		if ($self->value_bits() == 1) {
+		if ($self->has_value_type(bit_t{})) {
 			return PyBool_FromLong(self->Get(ijk));
-		} else if ($self->value_bits() == 8) {
+		} else if ($self->has_value_type(voxel_uint8_t{})) {
 			uint8_t v;
 			$self->Get(ijk, &v);
 			return PyLong_FromLong(v);
-		} else if ($self->value_bits() == 32) {
+		} else if ($self->has_value_type(voxel_uint32_t{})) {
 			uint32_t v;
 			$self->Get(ijk, &v);
 			return PyLong_FromLong(v);
-		} else if ($self->value_bits() == sizeof(normal_and_curvature<int16_t>) * 8) {
+		} else if ($self->has_value_type(normal_and_curvature_t{})) {
 			normal_and_curvature_t::storage_type v;
 			$self->Get(ijk, &v);
 			if (!v) {
@@ -159,9 +160,8 @@ std::string configured_storage_dir() { return ::get_storage_dir(); }
         }
         if (!(lo >= 0).all() || !(hi >= lo).all() || !(hi.as<size_t>() <= $self->extents()).all())
             throw std::runtime_error("Invalid local domain box");
-        const auto bits=$self->value_bits();
-        const size_t width=bits==1 || bits==8 ? 1 : bits==32 ? 4 :
-            bits==sizeof(normal_and_curvature<int16_t>)*8 ? 16 : 0;
+        const size_t width=$self->has_value_type(bit_t{}) || $self->has_value_type(voxel_uint8_t{}) ? 1 :
+            $self->has_value_type(voxel_uint32_t{}) ? 4 : $self->has_value_type(normal_and_curvature_t{}) ? 16 : 0;
         if (!width) throw std::runtime_error("Unsupported domain value format");
         size_t bytes=width;
         for (size_t axis=0;axis<3;++axis) {
@@ -175,9 +175,9 @@ std::string configured_storage_dir() { return ::get_storage_dir(); }
         char* dest=PyBytes_AS_STRING(result);
         size_t offset=0;
         BEGIN_LOOP2(lo.as<size_t>(),hi.as<size_t>())
-            if (bits==1) { *dest++=$self->Get(ijk) ? 1 : 0; }
-            else if (bits==8) { uint8_t v=0; $self->Get(ijk,&v); memcpy(dest+offset,&v,1); offset+=1; }
-            else if (bits==32) { uint32_t v=0; $self->Get(ijk,&v); memcpy(dest+offset,&v,4); offset+=4; }
+            if ($self->has_value_type(bit_t{})) { *dest++=$self->Get(ijk) ? 1 : 0; }
+            else if ($self->has_value_type(voxel_uint8_t{})) { uint8_t v=0; $self->Get(ijk,&v); memcpy(dest+offset,&v,1); offset+=1; }
+            else if ($self->has_value_type(voxel_uint32_t{})) { uint32_t v=0; $self->Get(ijk,&v); memcpy(dest+offset,&v,4); offset+=4; }
             else {
                 normal_and_curvature_t::storage_type v;
                 $self->Get(ijk,&v); auto f=v.convert<float>();
@@ -233,7 +233,7 @@ std::string configured_storage_dir() { return ::get_storage_dir(); }
 		if (!(ijk_long >= 0).all() || !(ijk < $self->extents()).all()) {
 			return false;
 		}
-		if ($self->value_bits() == 1) {
+		if ($self->has_value_type(bit_t{})) {
 			bool b = PyObject_IsTrue(v) == 1;
 			$self->Set(ijk, &b);
 			return true;

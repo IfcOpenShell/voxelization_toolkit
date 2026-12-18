@@ -793,6 +793,18 @@ name|required|type
 ---|---|---
 input|Y|voxels
 
+## Voxel value types
+
+Voxel type identity is available separately from its storage size:
+`storage.value_type()` returns a descriptor with `name()` and
+`get_size_in_bits()`. In C++, use
+`storage.has_value_type(normal_and_curvature_t{})` for a semantic type check.
+Descriptors retain their C++ type identity when copied into `voxel_desc_t`;
+equal bit widths do not imply equal types. `value_bits()` remains available for
+buffer sizing. Python exposes `value_type()` and `has_value_type(descriptor)`;
+WASM exposes `valueType()` and `hasValueType({name, bits})`, with the same
+descriptor in `info().valueType`.
+
 ## Occupied voxel bounds
 
 Python `grid.occupied_bounds()` returns inclusive `(minimum_xyz, maximum_xyz)` global
