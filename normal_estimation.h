@@ -43,13 +43,8 @@ struct moments {
         if (eig.info() != Eigen::Success) return result;
         const auto n = eig.eigenvectors().col(0).normalized();
         const double curvature = std::clamp(eig.eigenvalues()[0] / trace, 0., 1.);
-        // Eigen returns ascending eigenvalues: lambda1 >= lambda2 >= lambda3.
-        const double l1 = std::max(0., eig.eigenvalues()[2]);
-        const double l2 = std::clamp(eig.eigenvalues()[1], 0., l1);
-        const double l3 = std::clamp(eig.eigenvalues()[0], 0., l2);
         const auto pack = [](double value) { return int16_t(std::clamp(value,0.,1.)*32766); };
-        result.nxyz_curv = {int16_t(n.x()*32766),int16_t(n.y()*32766),int16_t(n.z()*32766),pack(curvature),
-            pack(l1>0 ? (l1-l2)/l1 : 0), pack(l1>0 ? (l2-l3)/l1 : 0), pack(l1>0 ? l3/l1 : 0)};
+        result.nxyz_curv = {int16_t(n.x()*32766),int16_t(n.y()*32766),int16_t(n.z()*32766),pack(curvature)};
         return result;
     }
 };

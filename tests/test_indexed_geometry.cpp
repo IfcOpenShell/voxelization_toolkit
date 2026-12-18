@@ -51,7 +51,7 @@ TEST(IndexedGeometry, TypedFormatsVolumeAndRegistry) {
         std::unique_ptr<voxel_operation_entry> command(voxel_operation_map::create("voxelize_indexed"));
         std::unique_ptr<chunked_voxel_storage> result(boost::get<chunked_voxel_storage*>(command->invoke(scope)));
         EXPECT_EQ(result->count(),98);
-        EXPECT_EQ(result->value_bits(),std::string(type)=="bit"?1:std::string(type)=="uint8"?8:std::string(type)=="uint32"?32:112);
+        EXPECT_EQ(result->value_bits(),std::string(type)=="bit"?1:std::string(type)=="uint8"?8:std::string(type)=="uint32"?32:64);
     }
     indexed_voxelization_options options; options.voxel_size=.25; options.chunk_size=4; options.padding=4; options.method="volume";
     auto result=voxelize_indexed_geometry(v,i,options);

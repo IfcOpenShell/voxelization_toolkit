@@ -1922,11 +1922,11 @@ public:
     symbol_value invoke(const scope_map& scope) const {
         auto* input=scope.get_value<chunked_voxel_storage*>("input");
         const auto field=scope.get_value_or<std::string>("field","value");
-        const std::vector<std::string> fields{"nx","ny","nz","curvature","linearity","planarity","scattering"};
+        const std::vector<std::string> fields{"nx","ny","nz","curvature"};
         const auto found=std::find(fields.begin(),fields.end(),field);
         const bool normal=input->value_bits()==normal_and_curvature_t::size_in_bits;
         if(normal ? found==fields.end() : field!="value")
-            throw std::invalid_argument("filter field must be value for scalar grids or nx, ny, nz, curvature, linearity, planarity, scattering for normal grids");
+            throw std::invalid_argument("filter field must be value for scalar grids or nx, ny, nz, curvature for normal grids");
         if(!normal && input->value_bits()!=1 && input->value_bits()!=8 && input->value_bits()!=32)
             throw std::invalid_argument("Unsupported filter voxel type");
         boost::optional<double> equal,less,more;
@@ -2667,7 +2667,7 @@ namespace {
 	void export_csv_or_obj(int mode, chunked_voxel_storage* voxels, const std::string& filename) {
 		std::ofstream ofs(filename.c_str());
 
-		bool use_value = mode == 0 && (voxels->value_bits() == 32 || voxels->value_bits() == 112);
+		bool use_value = mode == 0 && (voxels->value_bits() == 32 || voxels->value_bits() == 64);
 
 		auto sz = voxels->voxel_size();
 		auto szl = (long)voxels->chunk_size();

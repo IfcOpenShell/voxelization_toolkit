@@ -120,7 +120,7 @@ chunked_voxel_storage& grid(uint32_t id) {
 size_t domain_components(const chunked_voxel_storage& value) {
     switch(value.value_bits()) {
     case 1: case 8: case 32: return 1;
-    case normal_and_curvature_t::size_in_bits: return 7;
+    case normal_and_curvature_t::size_in_bits: return 4;
     default: throw std::invalid_argument("Unsupported domain value format");
     }
 }
@@ -179,7 +179,7 @@ size_t copy_domain(chunked_voxel_storage& value,const vec_n<3,size_t>& lo,
         else {
             normal_and_curvature_t::storage_type v;value.Get(p,&v);
             const auto decoded=v.convert<float>();
-            std::memcpy(out,decoded.nxyz_curv.data(),7*sizeof(float));out+=7*sizeof(float);
+            std::memcpy(out,decoded.nxyz_curv.data(),4*sizeof(float));out+=4*sizeof(float);
         }
     }
     return bytes/scalar_bytes;
@@ -369,7 +369,7 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_grid_normal_samples(uint32_t id,int32_t* 
             emit_progress(e.command.c_str(),e.phase.c_str(),e.completed,e.total,e.fraction);
         }) : voxel_progress::callback{});
         auto& value=grid(id);
-        if(value.value_bits()!=112) throw std::invalid_argument("normalSamples requires a normal/curvature grid");
+        if(value.value_bits()!=64) throw std::invalid_argument("normalSamples requires a normal/curvature grid");
         if(capacity < value.count()) throw std::invalid_argument("Sample buffer is too small");
         if(capacity && (!coordinates || !normals)) throw std::invalid_argument("Null sample buffer");
         const auto offset=value.grid_offset().as<int64_t>()*int64_t(value.chunk_size());
@@ -384,7 +384,7 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_grid_normal_samples(uint32_t id,int32_t* 
             normal_and_curvature_t::storage_type packed;
             value.Get(index,&packed);
             const auto decoded=packed.convert<float>();
-            std::copy(decoded.nxyz_curv.begin(),decoded.nxyz_curv.end(),normals+count*7);
+            std::copy(decoded.nxyz_curv.begin(),decoded.nxyz_curv.end(),normals+count*4);
             progress.update(++count);
         }
         progress.finish();

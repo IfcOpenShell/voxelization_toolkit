@@ -78,7 +78,7 @@ struct voxel_uint32_t : public voxel_desc_t {
 
 template <typename T>
 struct normal_and_curvature {
-	std::array<T, 7> nxyz_curv;
+	std::array<T, 4> nxyz_curv;
 
 	normal_and_curvature() {
 		nxyz_curv.fill(0);

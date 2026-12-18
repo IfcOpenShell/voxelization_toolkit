@@ -24,7 +24,7 @@ class WasmValue {
 function domainFormat(bits) {
   if (bits === 1 || bits === 8) return { ArrayType: Uint8Array, components: 1 };
   if (bits === 32) return { ArrayType: Uint32Array, components: 1 };
-  if (bits === 112) return { ArrayType: Float32Array, components: 7 };
+  if (bits === 64) return { ArrayType: Float32Array, components: 4 };
   throw new TypeError('Unsupported domain value format');
 }
 function checkedDomainLength(shape, components, bytesPerElement) {
@@ -111,9 +111,9 @@ export class VoxelGrid extends WasmValue {
     const value = states.get(this); const { id } = state(this, value.owner);
     const owner = value.owner, module = owner.module;
     const info = this.info();
-    if (![64, 112].includes(info.valueBits)) throw new TypeError('normalSamples requires a normal/curvature grid');
+    if (info.valueBits !== 64) throw new TypeError('normalSamples requires a normal/curvature grid');
     const n = info.count;
-    const width = info.valueBits === 112 ? 7 : 4;
+    const width = 4;
     const bytes = n * (12 + width*4);
     if (!Number.isSafeInteger(bytes) || bytes > 0x7fffffff) throw new RangeError('Normal readback exceeds the WASM buffer address range');
     const pointer = module._malloc(Math.max(4, bytes));

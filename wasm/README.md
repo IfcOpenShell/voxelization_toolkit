@@ -29,8 +29,8 @@ This build excludes IFC file parsing, OCCT shape commands and CUDA.
 `grid.getDomain()` (alias `get_domain()`) returns a flat typed array over
 `grid.occupiedBounds()`, including zeros between occupied voxels. XYZ order has
 Z varying fastest. Bits and uint8 values use `Uint8Array` (bits are unpacked to
-0/1); uint32 uses `Uint32Array`. Normal grids use `Float32Array` with seven decoded
-components per voxel: nx, ny, nz, curvature, linearity, planarity, scattering.
+0/1); uint32 uses `Uint32Array`. Normal grids use `Float32Array` with four decoded
+components per voxel: nx, ny, nz, curvature.
 Empty grids return an empty array of the corresponding type.
 
 `grid.getDomainChunked()` (alias `get_domain_chunked()`) returns a list of typed
@@ -44,7 +44,7 @@ of the grid and WASM memory growth.
 outside occupied bounds. `grid.indexChunked(i,j,k)` (alias `index_chunked()`)
 returns `[chunkListIndex, scalarOffset]`, or `null` for unallocated chunks or
 coordinates outside the grid. Both accept global voxel indices, including
-negative indices. Offsets point to the first of seven components for normals.
+negative indices. Offsets point to the first of four components for normals.
 Export the arrays again after modifying a grid; indexes describe its current state.
 
 ```js

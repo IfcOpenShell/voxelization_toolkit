@@ -59,7 +59,7 @@ inline bool within_angle(const normal_and_curvature<float>& seed,const packed_no
 }
 
 inline std::unique_ptr<chunked_voxel_storage> segment(chunked_voxel_storage* grid,double angle=.1,double maximum=.01,int connectedness=26) {
-    if(grid->value_bits()!=112) throw std::invalid_argument("Expected normal and curvature voxel type");
+    if(grid->value_bits()!=64) throw std::invalid_argument("Expected normal and curvature voxel type");
     if(connectedness!=6 && connectedness!=26) throw std::invalid_argument("Connectedness should be 6 or 26");
     if(!std::isfinite(angle) || angle<0 || !std::isfinite(maximum)) throw std::invalid_argument("Segmentation tolerances must be finite and angle nonnegative");
     const int cutoff=curvature_cutoff(maximum);

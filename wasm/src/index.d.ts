@@ -30,7 +30,7 @@ export class VoxelGrid {
   get_domain(): DomainArray;
   get_domain_chunked(): DomainArray[];
   index_chunked(x: number, y: number, z: number): [number, number] | null;
-  /** Bulk normal-grid readback. Coordinates are global voxel indices; 7 floats per sample (nx,ny,nz,curvature,linearity,planarity,scattering); legacy 64-bit grids return 4. */
+  /** Bulk normal-grid readback. Coordinates are global voxel indices; 4 floats per sample (nx,ny,nz,curvature). */
   normalSamples(): { coordinates: Int32Array; normals: Float32Array };
   /** Packed global Int32 XYZ queries on a bit/uint8/uint32 grid. Out-of-domain values are zero. */
   valuesAt(coordinates: Int32Array): Uint32Array;

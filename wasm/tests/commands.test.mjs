@@ -19,7 +19,7 @@ describe('compiled WASM command registry',()=>{
     const samples=normals.normalSamples();
     const expected=new Map();
     for(let i=0;i<samples.coordinates.length/3;++i) {
-      const record=samples.normals.slice(i*7,i*7+7);
+      const record=samples.normals.slice(i*4,i*4+4);
       if(record.slice(0,3).some(v=>v!==0) && Math.abs(record[2])<.15)
         expected.set([...samples.coordinates.slice(i*3,i*3+3)].join(','),[...record]);
     }
@@ -30,7 +30,7 @@ describe('compiled WASM command registry',()=>{
     const actual=positive.normalSamples();
     for(let i=0;i<actual.coordinates.length/3;++i) {
       const key=[...actual.coordinates.slice(i*3,i*3+3)].join(',');
-      expect([...actual.normals.slice(i*7,i*7+7)]).toEqual(expected.get(key));
+      expect([...actual.normals.slice(i*4,i*4+4)]).toEqual(expected.get(key));
     }
     expect(keep(toolkit.run('filter_normal',[normals,0,0,1,0])).count()).toBe(0);
     expect(()=>toolkit.run('filter_normal',[source,0,0,1,.15])).toThrow(/normal\/curvature/);
@@ -41,7 +41,7 @@ describe('compiled WASM command registry',()=>{
       const source=cube({type});
       const grid=type==='normal_curvature' ? keep(toolkit.run('normal_estimate',[source,2])) : source;
       const ArrayType=type==='normal_curvature' ? Float32Array : type==='uint32' ? Uint32Array : Uint8Array;
-      const width=type==='normal_curvature' ? 7 : 1;
+      const width=type==='normal_curvature' ? 4 : 1;
       const dense=grid.getDomain(),chunks=grid.getDomainChunked(),info=grid.info();
       expect(dense).toBeInstanceOf(ArrayType);
       const [lo,hi]=info.occupiedBounds,shape=hi.map((n,a)=>n-lo[a]+1);
@@ -185,9 +185,9 @@ describe('compiled WASM command registry',()=>{
     expect(keep(toolkit.run('project',[empty],{axis:'Z',direction:-1})).occupiedBounds()).toBeNull();
     const normals=keep(toolkit.run('normal_estimate',[source,2]));
     const filtered=keep(toolkit.run('filter',[normals],{field:'curvature',less:1}));
-    expect(filtered.info().valueBits).toBe(112);
+    expect(filtered.info().valueBits).toBe(64);
     const samples=filtered.normalSamples();
-    for(let i=3;i<samples.normals.length;i+=7) expect(samples.normals[i]).toBeLessThan(1);
+    for(let i=3;i<samples.normals.length;i+=4) expect(samples.normals[i]).toBeLessThan(1);
     expect(()=>toolkit.run('project',[source],{axis:'Q',direction:1})).toThrow(/axis/);
     expect(()=>toolkit.run('filter',[source],{field:'curvature',less:1})).toThrow(/field/);
   });
@@ -284,9 +284,9 @@ describe('compiled WASM command registry',()=>{
     const normals=keep(toolkit.run('normal_estimate',[source,2]));
     const samples=normals.normalSamples();
     expect(samples.coordinates.length).toBe(normals.count()*3);
-    expect(samples.normals.length).toBe(normals.count()*7);
+    expect(samples.normals.length).toBe(normals.count()*4);
     for(let i=0;i<samples.coordinates.length/3;i++) {
-      expect(Array.from(samples.normals.subarray(i*7,i*7+7))).toEqual(normals.get(...samples.coordinates.subarray(i*3,i*3+3)));
+      expect(Array.from(samples.normals.subarray(i*4,i*4+4))).toEqual(normals.get(...samples.coordinates.subarray(i*3,i*3+3)));
     }
     normals.dispose();
     expect(samples.normals.every(Number.isFinite)).toBe(true);
@@ -419,7 +419,7 @@ describe('compiled WASM command registry',()=>{
   });
   it('fills volume and supports the runtime value formats',()=>{
     for(const execution_mode of ['single_pass','two_pass']) {
-    for(const [type,bits] of [['bit',1],['uint8',8],['uint32',32],['normal_curvature',112]]) {
+    for(const [type,bits] of [['bit',1],['uint8',8],['uint32',32],['normal_curvature',64]]) {
       const grid=cube({type,execution_mode}); expect(grid.info().valueBits).toBe(bits); expect(grid.count()).toBe(98);
     }
     const volume=cube({method:'volume',execution_mode}); expect(volume.count()).toBe(125); expect(volume.get(10,10,10)).toBe(true);

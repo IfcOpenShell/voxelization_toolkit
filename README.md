@@ -815,9 +815,8 @@ same grid, merging overlapping projected voxels.
 `filter(input, equal=None, less=None, more=None, field='value')` retains occupied
 voxels and their original values. Supply at least one comparison; multiple
 comparisons must all match. `less` and `more` are strict. Scalar grids use
-`field='value'`; normal/curvature grids require `nx`, `ny`, `nz`, `curvature`,
-`linearity`, `planarity` or `scattering`. Normal fields use decoded values
-(packed integers divided by 32766).
+`field='value'`; normal/curvature grids require `nx`, `ny`, `nz` or `curvature`.
+Normal fields use decoded values (packed integers divided by 32766).
 
 The commands are also available through `toolkit.run('project', [grid],
 {axis: 'Z', direction: -1})` and `toolkit.run('filter', [grid], {equal: 42})`.
@@ -827,7 +826,7 @@ The commands are also available through `toolkit.run('project', [grid],
 are equivalent. The finite nonzero query direction is normalized; stored normals
 are decoded by dividing the packed components by 32766. Zero normals are excluded.
 `tol` is a finite dot-product threshold in `[0, 1]`, with a strict boundary.
-All seven packed components of matching records are preserved.
+All four packed components of matching records are preserved.
 
 ```python
 vertical = voxec.run('filter_normal', normals, nx=0., ny=0., nz=1., tol=0.15)

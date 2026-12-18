@@ -57,13 +57,13 @@ TEST(Filter, ScalarFormatsAndStrictCombinedPredicates) {
     }
 }
 TEST(Filter, DecodedNormalFieldsAndValidation) {
+    static_assert(sizeof(normal_and_curvature<int16_t>)==8,"Normal records must contain four packed int16 components");
     normal_and_curvature_t format;
     chunked_voxel_storage input(0.,0.,0.,1.,8,8,8,4,format);
     normal_and_curvature<int16_t> a(-32766,0,0,0),b(32766,0,0,16383);
-    b.nxyz_curv[4]=16383;b.nxyz_curv[5]=16383;b.nxyz_curv[6]=16383;
     input.Set(make_vec<size_t>(1,2,3),&a);input.Set(make_vec<size_t>(4,2,3),&b);
     scope_map scope;scope["input"]=&input;scope["equal"]=function_arg_value_type(.5);
-    for(const char* field:{"curvature","linearity","planarity","scattering"}) {
+    for(const char* field:{"curvature"}) {
         scope["field"]=function_arg_value_type(std::string(field));
         auto out=invoke("filter",scope);EXPECT_EQ(out->count(),1);
         normal_and_curvature<int16_t> value;out->Get(make_vec<size_t>(4,2,3),&value);EXPECT_EQ(value,b);
@@ -73,6 +73,10 @@ TEST(Filter, DecodedNormalFieldsAndValidation) {
     scope.erase("equal");EXPECT_THROW(invoke("filter",scope),std::invalid_argument);
     scope["equal"]=function_arg_value_type(0);scope["field"]=function_arg_value_type(std::string("invalid"));
     EXPECT_THROW(invoke("filter",scope),std::invalid_argument);
+    for(const char* removed:{"linearity","planarity","scattering"}) {
+        scope["field"]=function_arg_value_type(std::string(removed));
+        EXPECT_THROW(invoke("filter",scope),std::invalid_argument);
+    }
 }
 TEST(Filter, UnsignedRangeEmptyAndNonfiniteThresholds) {
     voxel_uint32_t format;
@@ -98,9 +102,6 @@ TEST(FilterNormal, SignAgnosticStrictPredicatePreservesRecords) {
         {32766,0,0,100},{-32766,0,0,200},{0,0,32766,300},
         {0,0,-32766,400},{28377,0,16383,500},{-28377,0,-16383,600},{0,0,0,32766}};
     for(size_t i=0;i<records.size();++i) {
-        records[i].nxyz_curv[4]=int16_t(i+11);
-        records[i].nxyz_curv[5]=int16_t(i+22);
-        records[i].nxyz_curv[6]=int16_t(i+33);
         input.Set(make_vec<size_t>(i,2,3),&records[i]);
     }
     scope_map scope;scope["input"]=&input;
@@ -110,7 +111,7 @@ TEST(FilterNormal, SignAgnosticStrictPredicatePreservesRecords) {
         scope["nz"]=function_arg_value_type(nz);
         auto out=invoke("filter_normal",scope);
         EXPECT_EQ(out->count(),2);
-        EXPECT_EQ(out->value_bits(),112);
+        EXPECT_EQ(out->value_bits(),64);
         for(size_t i=0;i<records.size();++i) {
             const auto p=make_vec<size_t>(i,2,3);
             EXPECT_EQ(out->Get(p),i<2);
