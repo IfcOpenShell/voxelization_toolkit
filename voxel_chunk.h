@@ -155,6 +155,9 @@ struct normal_and_curvature_t : public voxel_desc_t {
 	normal_and_curvature_t() : voxel_desc_t(typeid(normal_and_curvature_t),"normal_curvature",size_in_bits) {}
 };
 
+static_assert(MAX_VOXEL_VALUE_SIZE >= sizeof(normal_and_curvature_t::storage_type),
+    "MAX_VOXEL_VALUE_SIZE must fit all supported voxel values");
+
 enum file_part {
 	file_part_meta,
 	file_part_index,
@@ -193,6 +196,16 @@ public:
 	virtual bool Get(const vec_n<3, size_t>& pos) const = 0;
 	virtual void Set(const vec_n<3, size_t>& pos) = 0;
 	virtual void Set(const vec_n<3, size_t>& pos, void*) = 0;
+    void Get(const vec_n<3,size_t>& pos,voxel_value_buffer& value) const {
+        value_type().validate_value_buffer();
+        value.fill(0);
+        Get(pos,value.data());
+    }
+    void Set(const vec_n<3,size_t>& pos,const voxel_value_buffer& value) {
+        value_type().validate_value_buffer();
+        auto copy=value;
+        Set(pos,copy.data());
+    }
 
 	virtual bool GetVoxelX(double& x, size_t& i) const = 0;
 	virtual bool GetVoxelY(double& y, size_t& j) const = 0;
@@ -391,6 +404,8 @@ private:
 
 	}
 public:
+    using regular_voxel_chunk::Get;
+    using regular_voxel_chunk::Set;
 	virtual voxel_desc_t value_type() const { return T{}; }
 
 	continuous_voxel_storage(double ox, double oy, double oz, double d, size_t dimx, size_t dimy, size_t dimz, void* location=nullptr)
@@ -510,7 +525,9 @@ public:
 	}
 
 	void Set(const vec_n<3, size_t>& pos, void* ptr) {
-		Set(pos, *(typename T::value_type_non_ref*) ptr);
+        typename T::value_type_non_ref value;
+        std::memcpy(&value,ptr,sizeof(value));
+		Set(pos,value);
 	}
 
 	void Set(const vec_n<3, size_t>& xyz, const typename T::value_type_non_ref& v) {
@@ -572,7 +589,8 @@ public:
 	}
 
 	void Get(const vec_n<3, size_t>& pos, void* loc) const {
-		*((typename T::value_type_non_ref*) loc) = ValueAt(pos);
+        const typename T::value_type_non_ref value=ValueAt(pos);
+        std::memcpy(loc,&value,sizeof(value));
 	}
 
 	voxel_chunk* inverted(void* location = nullptr) const {
@@ -718,6 +736,8 @@ private:
 	}
 
 public:
+    using regular_voxel_chunk::Get;
+    using regular_voxel_chunk::Set;
 	virtual voxel_desc_t value_type() const { return T{}; }
 
 	planar_voxel_storage(double ox, double oy, double oz, double d, size_t dimx, size_t dimy, size_t dimz, size_t axis, size_t offset)
@@ -805,7 +825,9 @@ public:
 	}
 
 	void Get(const vec_n<3, size_t>& xyz, void* loc) const {
-		*((typename T::value_type_non_ref*)loc) = Get(xyz);
+        typename T::value_type_non_ref value;
+        value=Get(xyz);
+        std::memcpy(loc,&value,sizeof(value));
 	}
 
 	voxel_chunk* boolean_union(const voxel_chunk* other_) {
@@ -894,6 +916,8 @@ class constant_voxel_storage : public regular_voxel_chunk {
 protected:
 	size_t value_;
 public:
+    using regular_voxel_chunk::Get;
+    using regular_voxel_chunk::Set;
 	virtual voxel_desc_t value_type() const { return T{}; }
 
 	constant_voxel_storage(double ox, double oy, double oz, double d, size_t dimx, size_t dimy, size_t dimz, size_t value)
@@ -951,7 +975,9 @@ public:
 	}
 
 	void Get(const vec_n<3, size_t>& pos, void* loc) const {
-		*((typename T::value_type_non_ref*)loc) = value_;
+        typename T::value_type_non_ref value;
+        value=value_;
+        std::memcpy(loc,&value,sizeof(value));
 	}
 
 	voxel_chunk* inverted(void* location = nullptr) const {

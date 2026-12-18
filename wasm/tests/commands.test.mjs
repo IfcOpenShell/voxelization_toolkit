@@ -12,6 +12,28 @@ beforeAll(async()=>{ toolkit=await initVoxelization({voxelSize:.25,chunkSize:4})
 afterEach(()=>{ for(const value of owned) value.dispose(); owned=[]; expect(toolkit.liveHandles).toBe(0); });
 
 describe('compiled WASM command registry',()=>{
+  it('shift and sweep retain complete normal records through generic value buffers',()=>{
+    const source=keep(toolkit.run('normal_estimate',[cube(),2]));
+    const original=source.normalSamples();
+    const shifted=keep(toolkit.run('shift',[source],{dxi:1,dyi:0,dzi:0}));
+    const moved=shifted.normalSamples();
+    expect(shifted.valueType()).toEqual(source.valueType());
+    expect(shifted.count()).toBe(source.count());
+    const expected=new Map(),records=new Set();
+    for(let i=0;i<original.coordinates.length/3;++i) {
+      const p=[...original.coordinates.slice(i*3,i*3+3)];p[0]++;
+      const record=[...original.normals.slice(i*4,i*4+4)];
+      expected.set(p.join(','),record);records.add(record.join(','));
+    }
+    for(let i=0;i<moved.coordinates.length/3;++i)
+      expect([...moved.normals.slice(i*4,i*4+4)]).toEqual(expected.get([...moved.coordinates.slice(i*3,i*3+3)].join(',')));
+    const swept=keep(toolkit.run('sweep',[source],{dxi:0,dyi:0,dzi:3}));
+    const samples=swept.normalSamples();
+    expect(swept.valueType()).toEqual(source.valueType());
+    expect(swept.count()).toBeGreaterThan(source.count());
+    for(let i=0;i<samples.coordinates.length/3;++i)
+      expect(records.has([...samples.normals.slice(i*4,i*4+4)].join(','))).toBe(true);
+  });
   it('expands length arguments into explicit integer and real aliases',()=>{
     const source=cube(),specs=toolkit.commands().shift;
     expect(specs.slice(0,6).map(s=>s.name)).toEqual(['input','dx','dy','dz','until','max']);

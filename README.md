@@ -685,6 +685,8 @@ input|n|voxels
 ### shift()
 
 Shift the voxels in `input` along the direction vector `dx dy dz`.
+All occupied voxel values are copied unchanged, including uint8 values and
+complete normal/curvature records.
 
 name|required|type
 ---|---|---
@@ -710,6 +712,10 @@ if_non_empty|n|integer
 ### sweep()
 
 Sweeps the voxels in `input` along the direction vector `dx dy dz`.
+Each swept voxel receives the source's complete value. The existing uint32
+count behavior is retained: its value scales the sweep distance. Other types
+use the direction's distance directly. Overlapping sweeps keep the value from
+the last visited source voxel.
 
 name|required|type
 ---|---|---
@@ -828,6 +834,14 @@ toolkit.run('shift', [grid], {dxf: 1, dyf: 0, dzf: 0});
 ```
 
 ## Voxel value types
+
+`MAX_VOXEL_VALUE_SIZE` defaults to 8 bytes, the largest currently supported
+record. It can be increased at build time. `voxel_value_buffer` is shorthand for
+`std::array<uint8_t, MAX_VOXEL_VALUE_SIZE>`; grid and chunk `Get(position, buffer)`
+and `Set(position, buffer)` overloads copy values without type-specific casts.
+Reads zero unused bytes and missing voxels. Records larger than the buffer are
+rejected. Primitive chunks support readback; setting through the grid materializes
+them before writing, as with the existing setters.
 
 Voxel type identity is available separately from its storage size:
 `storage.value_type()` returns a descriptor with `name()` and

@@ -17,30 +17,16 @@ public:
 
 		auto dxyz = make_vec<long>(dx, dy, dz);
 
-		bool use_value = storage->has_value_type(voxel_uint32_t{});
-
-		if (use_value) {
-			uint32_t v;
-			BEGIN_LOOP_I2(bounds[0], bounds[1])
-				storage->Get(ijk, &v);
-				if (v) {
-					auto ijk2 = ijk.as<long>() + dxyz;
-					if ((ijk2 >= zero).all() && (ijk2 < extents).all()) {
-						shifted->Set(ijk2.as<size_t>(), &v);
-					}
-				}
-			END_LOOP;
-
-		} else {
-			BEGIN_LOOP_I2(bounds[0], bounds[1])
-				if (storage->Get(ijk)) {
-					auto ijk2 = ijk.as<long>() + dxyz;
-					if ((ijk2 >= zero).all() && (ijk2 < extents).all()) {
-						shifted->Set(ijk2.as<size_t>());
-					}
-				}
-			END_LOOP;
-		}
+        voxel_value_buffer value;
+        BEGIN_LOOP_I2(bounds[0], bounds[1])
+            if(storage->Get(ijk)) {
+                const auto destination=ijk.as<long>()+dxyz;
+                if((destination>=zero).all() && (destination<extents).all()) {
+                    storage->Get(ijk,value);
+                    shifted->Set(destination.as<size_t>(),value);
+                }
+            }
+        END_LOOP;
 
 		return shifted;
 	}

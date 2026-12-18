@@ -1,6 +1,5 @@
 %include "std_string.i"
 %include "exception.i"
-%include "voxel_descriptor.h"
 
 %{
 #include <Python.h>
@@ -28,6 +27,7 @@
 }
 
 // Keep arena internals private; expose only the process-wide setting.
+%include "voxel_descriptor.h"
 %rename(set_storage_dir) configure_storage_dir;
 %rename(get_storage_dir) configured_storage_dir;
 %inline %{

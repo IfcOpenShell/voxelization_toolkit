@@ -16,6 +16,8 @@ public:
 	bool neighbour(const vec_n<3, long>& d) const;
 	void* value(void*) const;
 	void* neighbour_value(const vec_n<3, long>& d, void*) const;
+    void* value(voxel_value_buffer&) const;
+    void* neighbour_value(const vec_n<3,long>& d,voxel_value_buffer&) const;
 
 	bool operator==(set_voxel_iterator other) const { return (current_ == other.current_).all(); }
 	bool operator!=(set_voxel_iterator other) const { return (current_ != other.current_).any(); }
@@ -419,6 +421,11 @@ public:
 		}
 		c->Set(xyz - cxyz * chunk_size_, v);
 	}
+    void Set(const vec_n<3,size_t>& xyz,const voxel_value_buffer& value) {
+        value_type().validate_value_buffer();
+        auto copy=value;
+        Set(xyz,copy.data());
+    }
 
 	chunked_voxel_storage* boolean_union(const chunked_voxel_storage* other_) {
 		const chunked_voxel_storage* other = (const chunked_voxel_storage*) other_;
@@ -642,6 +649,11 @@ public:
 			c->Get(xyz - cxyz * chunk_size_, loc);
 		}
 	}
+    void Get(const vec_n<3,size_t>& xyz,voxel_value_buffer& value) const {
+        value_type().validate_value_buffer();
+        value.fill(0);
+        Get(xyz,value.data());
+    }
 
 	void set_chunk(const vec_n<3, size_t>& ijk, voxel_chunk* s) {
 		validate_chunk_index(ijk);
@@ -840,7 +852,9 @@ namespace {
 	long long to_number(int w, void* a) {
 		if (w == 4) {
 			// @todo std::is_integral, std::is_signed, ...
-			return *((uint32_t*)a);
+            uint32_t value;
+            std::memcpy(&value,a,sizeof(value));
+            return value;
 		} else {
 			throw std::runtime_error("Not implemented");
 		}

@@ -25,6 +25,7 @@ public:
 
 		uint32_t v = 1;
 		const bool use_count = storage->has_value_type(voxel_uint32_t{});
+        voxel_value_buffer value;
 
 		chunked_voxel_storage* swepts = storage->copy();
 		auto bounds = storage->bounds();
@@ -36,8 +37,9 @@ public:
 
 		BEGIN_LOOP_I2(bounds[0], bounds[1])
 			if (storage->Get(ijk)) {
+                storage->Get(ijk,value);
 				if (use_count) {
-					storage->Get(ijk, &v);
+                    std::memcpy(&v,value.data(),sizeof(v));
 				}
 				auto ijk2 = ijk.as<long>();
 				int i = 1;
@@ -60,7 +62,7 @@ public:
 						}
 					}
 					
-					swepts->Set(ijk2.as<size_t>());
+					swepts->Set(ijk2.as<size_t>(),value);
 
 					if (max_depth && i >= *max_depth) {
 						break;

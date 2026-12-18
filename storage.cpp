@@ -50,13 +50,22 @@ void* set_voxel_iterator::value(void* val) const {
 	storage_->Get(current_, val);
 	return val;
 }
+void* set_voxel_iterator::value(voxel_value_buffer& val) const {
+    storage_->Get(current_,val);
+    return val.data();
+}
+void* set_voxel_iterator::neighbour_value(const vec_n<3,long>& d,voxel_value_buffer& val) const {
+    storage_->value_type().validate_value_buffer();
+    val.fill(0);
+    return neighbour_value(d,val.data());
+}
 
 void* set_voxel_iterator::neighbour_value(const vec_n<3, long>& d, void* val) const {
 	vec_n<3, size_t> v = (current_.as<long>() + d).as<size_t>();
 	if ((v < bounds_[0]).any() || (v > bounds_[1]).any()) {
 		uint8_t* loc = (uint8_t*)val;
 		// @todo is this correct?
-		for (int i = 0; i < storage_->value_bits() / 8; ++i) {
+		for (size_t i = 0; i < storage_->value_type().get_size_in_bytes(); ++i) {
 			(*loc++) = 0;
 		}
 	} else {
@@ -102,8 +111,7 @@ void chunked_voxel_storage::obj_export(obj_export_helper& obj, bool with_compone
 	size_t& nv = obj.vert_counter;
 
 	// big enough?
-	char V0[8];
-	char V1[8];
+    voxel_value_buffer V0,V1;
 
 	// A map of verte coords (size_t, size_t, size_t) to 0-based index in the OBJ stream
 	std::map< std::array<size_t, 3>, size_t > vertex_map;
@@ -139,8 +147,8 @@ void chunked_voxel_storage::obj_export(obj_export_helper& obj, bool with_compone
 
 			if (use_value 
 				? (
-					!equal_pointed_to(value_bits() / 8, it.neighbour_value(n, V0), V1) &&
-					(!(!is_zero(value_bits() / 8, V0) && !is_zero(value_bits() / 8, V1)) || side)
+					!equal_pointed_to(value_type().get_size_in_bytes(), it.neighbour_value(n, V0), V1.data()) &&
+					(!(!is_zero(value_type().get_size_in_bytes(), V0.data()) && !is_zero(value_type().get_size_in_bytes(), V1.data())) || side)
 					)
 				: !it.neighbour(n)) 
 			{
@@ -190,8 +198,8 @@ void chunked_voxel_storage::obj_export(obj_export_helper& obj, bool with_compone
 						fs << "\n";
 					}
 				} else {
-					auto va = to_number(value_bits() / 8, V0);
-					auto vb = to_number(value_bits() / 8, V1);
+					auto va = to_number(value_type().get_size_in_bytes(), V0.data());
+					auto vb = to_number(value_type().get_size_in_bytes(), V1.data());
 					if (va > vb) {
 						std::swap(va, vb);
 					}
