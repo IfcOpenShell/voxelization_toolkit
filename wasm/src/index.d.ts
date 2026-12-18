@@ -5,6 +5,7 @@ export interface ProgressEvent {
   fraction: number;
 }
 export type BufferInput = ArrayBuffer | ArrayBufferView;
+export type DomainArray = Uint8Array | Uint32Array | Float32Array;
 export type Argument = number | string | string[] | BufferInput | VoxelGrid | null;
 export interface GridInfo {
   voxelSize: number; chunkSize: number; valueBits: number; count: number;
@@ -18,6 +19,17 @@ export class VoxelGrid {
   /** Inclusive occupied bounds in global voxel indices, or null when empty. */
   occupiedBounds(): [number[], number[]] | null;
   count(): number;
+  /** XYZ C-order (Z fastest) over inclusive occupied bounds. Owned copy. */
+  getDomain(): DomainArray;
+  /** Allocated chunks only, in XYZ order; each owned array is explicit. */
+  getDomainChunked(): DomainArray[];
+  /** Global voxel coordinates to first scalar offset; null outside occupied bounds. */
+  index(x: number, y: number, z: number): number | null;
+  /** Compact chunk list index and first scalar offset; null for missing chunks/outside grid. */
+  indexChunked(x: number, y: number, z: number): [number, number] | null;
+  get_domain(): DomainArray;
+  get_domain_chunked(): DomainArray[];
+  index_chunked(x: number, y: number, z: number): [number, number] | null;
   /** Bulk normal-grid readback. Coordinates are global voxel indices; 7 floats per sample (nx,ny,nz,curvature,linearity,planarity,scattering); legacy 64-bit grids return 4. */
   normalSamples(): { coordinates: Int32Array; normals: Float32Array };
   /** Packed global Int32 XYZ queries on a bit/uint8/uint32 grid. Out-of-domain values are zero. */

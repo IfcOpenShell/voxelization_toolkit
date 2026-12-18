@@ -21,7 +21,76 @@ class WasmValue {
     if (value.id) { value.owner.module._voxec_release(value.id); value.id = 0; }
   }
 }
+function domainFormat(bits) {
+  if (bits === 1 || bits === 8) return { ArrayType: Uint8Array, components: 1 };
+  if (bits === 32) return { ArrayType: Uint32Array, components: 1 };
+  if (bits === 112) return { ArrayType: Float32Array, components: 7 };
+  throw new TypeError('Unsupported domain value format');
+}
+function checkedDomainLength(shape, components, bytesPerElement) {
+  const length = shape.reduce((n, size) => n * size, components);
+  if (!Number.isSafeInteger(length) || length < 0 || length * bytesPerElement > 0x7fffffff)
+    throw new RangeError('Domain readback exceeds the WASM buffer address range');
+  return length;
+}
+function gridCoordinate(x, y, z) {
+  if (![x, y, z].every(n => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647))
+    throw new RangeError('Voxel coordinates must be 32-bit integers');
+}
 export class VoxelGrid extends WasmValue {
+  /** Owned XYZ C-order values within occupied bounds (Z fastest). */
+  getDomain() {
+    const value = states.get(this), { id } = state(this, value.owner);
+    const owner = value.owner, module = owner.module, info = this.info();
+    const { ArrayType, components } = domainFormat(info.valueBits);
+    if (!info.occupiedBounds) return new ArrayType(0);
+    const [lo, hi] = info.occupiedBounds;
+    const length = checkedDomainLength(hi.map((v, a) => v - lo[a] + 1), components, ArrayType.BYTES_PER_ELEMENT);
+    const bytes = length * ArrayType.BYTES_PER_ELEMENT;
+    const pointer = module._malloc(Math.max(4, bytes));
+    if (!pointer) throw new Error('Domain readback allocation failed');
+    try {
+      const count = owner.json(module._voxec_grid_get_domain(id, pointer, bytes));
+      if (count !== length) throw new Error('Unexpected domain readback length');
+      return new ArrayType(module.HEAPU8.buffer, pointer, length).slice();
+    } finally { module._free(pointer); }
+  }
+  /** Owned explicit arrays for allocated chunks only, in XYZ order. */
+  getDomainChunked() {
+    const value = states.get(this), { id } = state(this, value.owner);
+    const owner = value.owner, module = owner.module, info = this.info();
+    const { ArrayType, components } = domainFormat(info.valueBits);
+    const count = owner.json(module._voxec_grid_domain_chunk_count(id));
+    if (!count) return [];
+    const length = checkedDomainLength([info.chunkSize, info.chunkSize, info.chunkSize], components, ArrayType.BYTES_PER_ELEMENT);
+    const bytes = length * ArrayType.BYTES_PER_ELEMENT;
+    const pointer = module._malloc(Math.max(4, bytes));
+    if (!pointer) throw new Error('Domain readback allocation failed');
+    try {
+      const chunks = [];
+      for (let i = 0; i < count; ++i) {
+        const size = owner.json(module._voxec_grid_get_domain_chunked(id, i, pointer, bytes));
+        if (size !== length) throw new Error('Unexpected chunk readback length');
+        chunks.push(new ArrayType(module.HEAPU8.buffer, pointer, length).slice());
+      }
+      return chunks;
+    } finally { module._free(pointer); }
+  }
+  /** First scalar offset in getDomain(), or null outside occupied bounds. */
+  index(x, y, z) {
+    gridCoordinate(x, y, z);
+    const value = states.get(this), { id } = state(this, value.owner);
+    return value.owner.json(value.owner.module._voxec_grid_index(id, x, y, z));
+  }
+  /** [compact chunk index, first scalar offset], or null for a missing chunk. */
+  indexChunked(x, y, z) {
+    gridCoordinate(x, y, z);
+    const value = states.get(this), { id } = state(this, value.owner);
+    return value.owner.json(value.owner.module._voxec_grid_index_chunked(id, x, y, z));
+  }
+  get_domain() { return this.getDomain(); }
+  get_domain_chunked() { return this.getDomainChunked(); }
+  index_chunked(x, y, z) { return this.indexChunked(x, y, z); }
   /** Integer-grid values at packed global Int32 XYZ coordinates. Owned copy. */
   valuesAt(coordinates) {
     const value=states.get(this); const {id}=state(this,value.owner);

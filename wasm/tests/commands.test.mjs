@@ -12,6 +12,116 @@ beforeAll(async()=>{ toolkit=await initVoxelization({voxelSize:.25,chunkSize:4})
 afterEach(()=>{ for(const value of owned) value.dispose(); owned=[]; expect(toolkit.liveHandles).toBe(0); });
 
 describe('compiled WASM command registry',()=>{
+  it('exports dense and compact chunk domains with matching scalar offsets for every value type',()=>{
+    for (const type of ['bit','uint8','uint32','normal_curvature']) {
+      const source=cube({type});
+      const grid=type==='normal_curvature' ? keep(toolkit.run('normal_estimate',[source,2])) : source;
+      const ArrayType=type==='normal_curvature' ? Float32Array : type==='uint32' ? Uint32Array : Uint8Array;
+      const width=type==='normal_curvature' ? 7 : 1;
+      const dense=grid.getDomain(),chunks=grid.getDomainChunked(),info=grid.info();
+      expect(dense).toBeInstanceOf(ArrayType);
+      const [lo,hi]=info.occupiedBounds,shape=hi.map((n,a)=>n-lo[a]+1);
+      expect(dense.length).toBe(shape.reduce((a,b)=>a*b,width));
+      const cs=info.chunkSize,ns=info.extents.map(n=>n/cs);
+      let chunkIndex=0;
+      for(let x=0;x<ns[0];++x) for(let y=0;y<ns[1];++y) for(let z=0;z<ns[2];++z) {
+        const c=[x,y,z].map((n,a)=>n+info.gridOffset[a]);
+        const origin=c.map(n=>n*cs);
+        if(!grid.hasChunk(...c)) { expect(grid.indexChunked(...origin)).toBeNull();continue; }
+        const data=chunks[chunkIndex];
+        expect(data).toBeInstanceOf(ArrayType);
+        expect(data.length).toBe(cs**3*width);
+        for(let i=0;i<cs;++i) for(let j=0;j<cs;++j) for(let k=0;k<cs;++k) {
+          const p=[origin[0]+i,origin[1]+j,origin[2]+k];
+          const offset=((i*cs+j)*cs+k)*width;
+          expect(grid.index_chunked(...p)).toEqual([chunkIndex,offset]);
+          const value=grid.get(...p);
+          const expected=width===1 ? [Number(value)] : value ?? Array(width).fill(0);
+          expect([...data.subarray(offset,offset+width)]).toEqual(expected);
+          const inside=p.every((n,a)=>n>=lo[a] && n<=hi[a]);
+          const index=grid.index(...p);
+          if(!inside) expect(index).toBeNull();
+          else {
+            expect(index).toBe(((p[0]-lo[0])*shape[1]+p[1]-lo[1])*shape[2]*width+(p[2]-lo[2])*width);
+            expect([...dense.subarray(index,index+width)]).toEqual(expected);
+          }
+        }
+        ++chunkIndex;
+      }
+      expect(chunks.length).toBe(chunkIndex);
+      expect(grid.get_domain()).toEqual(dense);
+      expect(grid.get_domain_chunked()).toEqual(chunks);
+      const missing=keep(toolkit.run('filter',[grid],width===1?{less:0}:{field:'curvature',less:-1}));
+      expect(missing.getDomain()).toBeInstanceOf(ArrayType);
+      expect(missing.getDomain().length).toBe(0);
+      expect(missing.getDomainChunked()).toEqual([]);
+      expect(missing.index(...lo)).toBeNull();
+    }
+  });
+  it('expands primitives, keeps allocated zero chunks, and refreshes compact indices after mutation',()=>{
+    const grid=cube(), info=grid.info(),cs=info.chunkSize;
+    const full=keep(toolkit.run('constant_like',[grid,1]));
+    const data=full.getDomainChunked();
+    expect(data.length).toBe(info.extents.reduce((n,v)=>n*(v/cs),1));
+    for(const chunk of data) expect(chunk.every(v=>v===1)).toBe(true);
+    // Subtracting mixed chunks retains allocated explicit zero chunks.
+    const zero=keep(toolkit.run('subtract',[grid,grid]));
+    expect(zero.getDomain().length).toBe(0);
+    const zeroChunks=zero.getDomainChunked();
+    expect(zeroChunks.length).toBeGreaterThan(0);
+    for(const chunk of zeroChunks) expect(chunk.every(v=>v===0)).toBe(true);
+    const before=grid.getDomainChunked();
+    const ns=info.extents.map(n=>n/cs);
+    let target;
+    for(let x=0;x<ns[0] && !target;++x) for(let y=0;y<ns[1] && !target;++y) for(let z=0;z<ns[2] && !target;++z) {
+      const c=[x,y,z].map((n,a)=>n+info.gridOffset[a]);
+      if(!grid.hasChunk(...c)) target=c.map(n=>n*cs);
+    }
+    expect(target).toBeDefined();
+    expect(grid.index(...target)).toBeNull();
+    expect(grid.indexChunked(...target)).toBeNull();
+    const alias=keep(toolkit.run('set',target.map(n=>(n+.5)*info.voxelSize),{input:grid}));
+    const after=grid.getDomainChunked();
+    expect(after.length).toBe(before.length+1);
+    const pair=grid.indexChunked(...target);
+    expect(after[pair[0]][pair[1]]).toBe(1);
+    expect(alias.indexChunked(...target)).toEqual(pair);
+    after[pair[0]].fill(99);
+    expect(grid.get(...target)).toBe(true);
+    const saved=grid.getDomain();
+    expect(saved[grid.index(...target)]).toBe(1);
+    grid.dispose();alias.dispose();
+    expect(saved.some(v=>v===1)).toBe(true);
+    expect(()=>grid.getDomainChunked()).toThrow(/disposed/);
+    expect(()=>grid.index(...target)).toThrow(/disposed/);
+  });
+  it('maps negative global indices and rejects invalid coordinate and native buffer requests',()=>{
+    const grid=keep(toolkit.run('voxelize_indexed',[new Float32Array(points.map(v=>v-4)),new Uint32Array(faces)]));
+    expect(grid.occupiedBounds()[0].every(n=>n<0)).toBe(true);
+    const p=grid.occupiedBounds()[0],dense=grid.getDomain(),chunks=grid.getDomainChunked();
+    expect(dense[grid.index(...p)]).toBe(1);
+    const pair=grid.indexChunked(...p);
+    expect(chunks[pair[0]][pair[1]]).toBe(1);
+    expect(grid.indexChunked(-2147483648,0,0)).toBeNull();
+    expect(()=>grid.index(.5,0,0)).toThrow(/integer/);
+    expect(()=>grid.indexChunked(2**32,0,0)).toThrow(/integer/);
+    const module=toolkit.module;
+    // Use the raw C functions with a real grid handle supplied by the adapter.
+    const original=module._voxec_grid_get_domain;
+    module._voxec_grid_get_domain=(id,pointer)=>original(id,pointer,0);
+    try { expect(()=>grid.getDomain()).toThrow(/too small/); }
+    finally { module._voxec_grid_get_domain=original; }
+  });
+  it('fills gaps in the dense domain while omitting missing chunks from compact indices',()=>{
+    const grid=keep(toolkit.run('set',[.125,.125,.125]));
+    keep(toolkit.run('set',[2.125,.125,.125],{input:grid}));
+    expect(grid.getDomain()).toEqual(new Uint8Array([1,0,0,0,0,0,0,0,1]));
+    expect(grid.index(4,0,0)).toBe(4);
+    expect(grid.indexChunked(4,0,0)).toBeNull();
+    expect(grid.getDomainChunked()).toHaveLength(2);
+    expect(grid.indexChunked(0,0,0)).toEqual([0,0]);
+    expect(grid.indexChunked(8,0,0)).toEqual([1,0]);
+  });
   it('returns inclusive occupied bounds and null for empty grids',()=>{
     const source=cube();
     expect(source.occupiedBounds()).toEqual([[8,8,8],[12,12,12]]);
