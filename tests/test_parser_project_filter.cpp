@@ -2,6 +2,59 @@
 #include <gtest/gtest.h>
 
 namespace {
+struct length_probe : voxel_operation {
+    std::vector<argument_spec> arg_names() const {
+        return {{true,"dx","length"},{false,"limit","integer"},{false,"depth","length"}};
+    }
+    symbol_value invoke(const scope_map& scope) const { return function_arg_value_type(scope.get_length("dx")); }
+};
+TEST(LengthArguments, ExpansionPreservesPositionsAndNormalizesExplicitTypes) {
+    voxel_operation_entry op(length_probe{});
+    const auto& specs=op.arg_names();
+    ASSERT_EQ(specs.size(),7);
+    EXPECT_EQ(specs[0].name,"dx");EXPECT_EQ(specs[0].type,"integer|real");EXPECT_TRUE(specs[0].required);
+    EXPECT_EQ(specs[1].name,"limit");EXPECT_EQ(specs[2].name,"depth");
+    EXPECT_EQ(specs[3].name,"dxi");EXPECT_EQ(specs[3].type,"integer");EXPECT_FALSE(specs[3].required);
+    EXPECT_EQ(specs[4].name,"dxf");EXPECT_EQ(specs[4].type,"real");EXPECT_EQ(specs[4].alias_for,"dx");
+    scope_map scope;scope["VOXELSIZE"]=function_arg_value_type(.25);
+    scope["dxi"]=function_arg_value_type(1);
+    EXPECT_TRUE(op.argument_supplied(specs[0],scope));
+    EXPECT_EQ(get_value_<int>(op.invoke(scope)),1);
+    scope.erase("dxi");scope["dxf"]=function_arg_value_type(1);
+    EXPECT_EQ(get_value_<int>(op.invoke(scope)),4);
+    scope["dxf"]=function_arg_value_type(.3);
+    EXPECT_EQ(get_value_<int>(op.invoke(scope)),2);
+    scope.erase("dxf");scope["dx"]=function_arg_value_type(-1);
+    EXPECT_EQ(get_value_<int>(op.invoke(scope)),-1);
+    scope["dx"]=function_arg_value_type(-.5);
+    EXPECT_EQ(get_value_<int>(op.invoke(scope)),-2);
+    scope.erase("dx");scope["dxi"]=function_arg_value_type(1.5);
+    EXPECT_THROW(op.invoke(scope),std::invalid_argument);
+    scope["dxi"]=function_arg_value_type(1);scope["dxf"]=function_arg_value_type(1.);
+    EXPECT_THROW(op.invoke(scope),std::invalid_argument);
+    scope.erase("dxf");scope["dx"]=function_arg_value_type(1);
+    EXPECT_THROW(op.invoke(scope),std::invalid_argument);
+    scope.erase("dx");scope.erase("dxi");
+    EXPECT_THROW(op.invoke(scope),std::invalid_argument);
+    EXPECT_THROW(expand_length_arguments({{true,"dx","length"},{false,"dxi","integer"}}),std::logic_error);
+}
+TEST(LengthArguments, InterpreterSupportsExplicitUnitsAndRejectsConflicts) {
+    scope_map context;context["VOXELSIZE"]=function_arg_value_type(.25);
+    context["CHUNKSIZE"]=function_arg_value_type(4);context["THREADS"]=function_arg_value_type(1);
+    auto execute=[&](const std::string& code) {
+        auto first=code.begin(),last=code.end();
+        voxelfile_parser<decltype(first)> parser;
+        std::vector<statement_or_function_def> tree;
+        EXPECT_TRUE(phrase_parse(first,last,parser,blank,tree));
+        EXPECT_EQ(first,last);
+        const auto& statement=boost::get<statement_type>(tree.at(0));
+        voxel_operation_runner runner(statement);runner.silent=true;
+        return std::unique_ptr<chunked_voxel_storage>(boost::get<chunked_voxel_storage*>(runner.run(statement,context)));
+    };
+    auto result=execute("p = set(xf=1, yf=1, zf=1)\n");
+    EXPECT_TRUE(result->Get(make_vec<size_t>(8,8,8)));
+    EXPECT_THROW(execute("p = set(x=1, xf=1, yf=1, zf=1)\n"),std::invalid_argument);
+}
 std::unique_ptr<chunked_voxel_storage> invoke(const char* name,const scope_map& scope) {
     std::unique_ptr<voxel_operation_entry> op(voxel_operation_map::create(name));
     return std::unique_ptr<chunked_voxel_storage>(boost::get<chunked_voxel_storage*>(op->invoke(scope)));

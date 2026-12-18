@@ -242,7 +242,7 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_invoke(const char* request) {
             if(spec==specs.end()) throw std::invalid_argument("Unknown argument: " + it.key());
             assign(scope,*spec,it.value(),lifetime);
         }
-        for(const auto& spec:specs) if(spec.required && !scope.has(spec.name))
+        for(const auto& spec:specs) if(spec.required && !op->argument_supplied(spec,scope))
             throw std::invalid_argument("Missing required argument: " + spec.name);
         auto result=encode_result(op->invoke(scope));
         command_progress.finish();

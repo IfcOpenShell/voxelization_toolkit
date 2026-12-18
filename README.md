@@ -165,9 +165,9 @@ Reduce the volume of components along the direction vector <dx dy dz> to 1. Usef
 name|required|type
 ---|---|---
 input|Y|voxels
-dx|Y|integer,real
-dy|Y|integer,real
-dz|Y|integer,real
+dx|Y|length
+dy|Y|length
+dz|Y|length
 until|n|voxels
 max|n|integer
 
@@ -179,9 +179,9 @@ Same as collapse() but return voxel grid of type uint32 with the number of colla
 name|required|type
 ---|---|---
 input|Y|voxels
-dx|Y|integer,real
-dy|Y|integer,real
-dz|Y|integer,real
+dx|Y|length
+dy|Y|length
+dz|Y|length
 until|n|voxels
 max|n|integer
 
@@ -581,7 +581,7 @@ Returns a new voxel grid where XY-neighbours of voxels in `input` are set.
 name|required|type
 ---|---|---
 input|Y|voxels
-d|Y|integer,real
+d|Y|length
 
 
 ### outmost()
@@ -677,9 +677,9 @@ Set an individual voxel on grid in `input`.
 
 name|required|type
 ---|---|---
-x|Y|integer,real
-y|Y|integer,real
-z|Y|integer,real
+x|Y|length
+y|Y|length
+z|Y|length
 input|n|voxels
 
 ### shift()
@@ -689,9 +689,9 @@ Shift the voxels in `input` along the direction vector `dx dy dz`.
 name|required|type
 ---|---|---
 input|Y|voxels
-dx|Y|integer,real
-dy|Y|integer,real
-dz|Y|integer,real
+dx|Y|length
+dy|Y|length
+dz|Y|length
 until|n|voxels
 max|n|integer
 
@@ -714,9 +714,9 @@ Sweeps the voxels in `input` along the direction vector `dx dy dz`.
 name|required|type
 ---|---|---
 input|Y|voxels
-dx|Y|integer,real
-dy|Y|integer,real
-dz|Y|integer,real
+dx|Y|length
+dy|Y|length
+dz|Y|length
 until|n|voxels
 max|n|integer
 
@@ -729,7 +729,7 @@ name|required|type
 ---|---|---
 input|Y|voxels
 seed|Y|voxels
-depth|n|integer,real
+depth|n|length
 connectedness|n|integer
 type|n|string
 
@@ -806,6 +806,26 @@ Return a new empty voxel grid filled with zeros, same size as `input`.
 name|required|type
 ---|---|---
 input|Y|voxels
+
+## Explicit numeric and length arguments
+
+Command specifications can declare `length`, a shorthand for `integer|real`.
+Each such argument also accepts an `i` suffix to force integer interpretation
+and an `f` suffix to force real interpretation: `dx`, `dxi`, `dxf`. The suffixes
+have no underscore. Generated aliases are optional keyword alternatives;
+supplying any one satisfies a required argument, and supplying multiple forms
+is an error. Original positional argument order is preserved.
+
+For geometric lengths, integers are voxel counts and reals are physical lengths
+in the model's units. With `VOXELSIZE=0.25`, `dxi=1` shifts one voxel whereas
+`dxf=1` shifts four voxels. This removes JS's ambiguity between `1` and `1.0`.
+Aliases are also generated for numeric filters and normal-direction arguments;
+those commands retain their existing numeric semantics without unit conversion.
+
+```js
+toolkit.run('shift', [grid], {dxi: 1, dyi: 0, dzi: 0});
+toolkit.run('shift', [grid], {dxf: 1, dyf: 0, dzf: 0});
+```
 
 ## Voxel value types
 

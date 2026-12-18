@@ -313,8 +313,16 @@ void populate_scope(scope_map& scope, const argument_spec& spec, PyObject* obj) 
 		auto value = PyFloat_AsDouble(obj);
 		scope[spec.name] = value;
 	} else if (PyLong_Check(obj) && type_opts.find("integer") != type_opts.end()) {
-		int value = (int) PyLong_AsLong(obj);
+        const auto number=PyLong_AsLongLong(obj);
+        if(PyErr_Occurred() || number<INT32_MIN || number>INT32_MAX) {
+            PyErr_Clear(); throw std::invalid_argument("Integer argument is outside the 32-bit range");
+        }
+		int value = static_cast<int>(number);
 		scope[spec.name] = value;
+	} else if (PyLong_Check(obj) && !spec.alias_for.empty() && spec.type=="real") {
+        const double value=PyLong_AsDouble(obj);
+        if(PyErr_Occurred()) { PyErr_Clear(); throw std::invalid_argument("Expected a real argument"); }
+        scope[spec.name]=value;
 	} else if (PyUnicode_Check(obj) && type_opts.find("string") != type_opts.end()) {
 		auto value = std::string(PyUnicode_AsUTF8(obj));
 		scope[spec.name] = value;
@@ -429,7 +437,7 @@ symbol_value run_(const std::string& name, PyObject *args, PyObject *kwargs, con
 		}
 	}
 
-    for(const auto& spec:op->arg_names()) if(spec.required && !scope.has(spec.name))
+    for(const auto& spec:op->arg_names()) if(spec.required && !op->argument_supplied(spec,scope))
         throw std::invalid_argument("Missing required argument: " + spec.name);
 	auto r = op->invoke(scope);
 	return r;

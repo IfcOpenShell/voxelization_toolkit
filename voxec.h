@@ -194,7 +194,26 @@ struct argument_spec {
 	bool required;
 	std::string name;
 	std::string type;
+    std::string alias_for;
 };
+
+inline std::vector<argument_spec> expand_length_arguments(std::vector<argument_spec> specs) {
+    std::set<std::string> names;
+    for(const auto& spec:specs)
+        if(!names.insert(spec.name).second) throw std::logic_error("Duplicate argument specification: "+spec.name);
+    std::vector<argument_spec> aliases;
+    for(auto& spec:specs) {
+        if(spec.type!="length") continue;
+        spec.type="integer|real";
+        for(const auto suffix:{'i','f'}) {
+            const auto name=spec.name+suffix;
+            if(!names.insert(name).second) throw std::logic_error("Length alias collides with argument: "+name);
+            aliases.push_back({false,name,suffix=='i'?"integer":"real",spec.name});
+        }
+    }
+    specs.insert(specs.end(),aliases.begin(),aliases.end());
+    return specs;
+}
 
 class voxel_operation {
 public:
@@ -219,7 +238,7 @@ class voxel_operation_entry : public voxel_operation {
 public:
     template <typename Operation>
     explicit voxel_operation_entry(Operation op)
-        : arguments_(op.arg_names()), catch_all_(op.catch_all()), only_local_(op.only_local()),
+        : arguments_(expand_length_arguments(op.arg_names())), catch_all_(op.catch_all()), only_local_(op.only_local()),
           invoke_([](const scope_map& scope, const voxel_operation& options) {
               Operation command;
               command.application_progress_callback = options.application_progress_callback;
@@ -229,7 +248,44 @@ public:
     const std::vector<argument_spec>& arg_names() const { return arguments_; }
     bool catch_all() const { return catch_all_; }
     bool only_local() const { return only_local_; }
-    symbol_value invoke(const scope_map& scope) const { return invoke_(scope, *this); }
+    template<class Values>
+    bool argument_supplied(const argument_spec& spec,const Values& values) const {
+        if(values.find(spec.name)!=values.end()) return true;
+        for(const auto& alias:arguments_)
+            if(alias.alias_for==spec.name && values.find(alias.name)!=values.end()) return true;
+        return false;
+    }
+    bool is_argument_alias(const std::string& name) const {
+        for(const auto& spec:arguments_) if(spec.name==name) return !spec.alias_for.empty();
+        return false;
+    }
+    void normalize_arguments(scope_map& scope) const {
+        for(const auto& spec:arguments_) {
+            if(spec.alias_for.empty() || !scope.has(spec.name)) continue;
+            if(scope.has(spec.alias_for)) throw std::invalid_argument("Argument supplied multiple times: "+spec.alias_for);
+            const auto& value=scope.at(spec.name);
+            try {
+                if(spec.type=="integer") scope[spec.alias_for]=function_arg_value_type(get_value_<int>(value));
+                else {
+                    double real;
+                    try { real=get_value_<double>(value); }
+                    catch(const boost::bad_get&) { real=get_value_<int>(value); }
+                    if(!std::isfinite(real)) throw std::invalid_argument("Expected finite real argument: "+spec.name);
+                    scope[spec.alias_for]=function_arg_value_type(real);
+                }
+            } catch(const boost::bad_get&) { throw std::invalid_argument("Invalid value for argument: "+spec.name); }
+            scope.erase(spec.name);
+        }
+    }
+    symbol_value invoke(const scope_map& scope) const {
+        const bool aliases=std::any_of(arguments_.begin(),arguments_.end(),[](const auto& spec){return !spec.alias_for.empty();});
+        if(!aliases) return invoke_(scope,*this);
+        auto normalized=scope;
+        normalize_arguments(normalized);
+        for(const auto& spec:arguments_) if(spec.required && !normalized.has(spec.name))
+            throw std::invalid_argument("Missing required argument: "+spec.name);
+        return invoke_(normalized,*this);
+    }
 };
 
 void invoke_function_by_name(scope_map& context, const std::string& function_name);
@@ -1647,7 +1703,7 @@ template <typename Storage = chunked_voxel_storage>
 class op_offset_xy : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
-		static std::vector<argument_spec> nm_ = { { true, "input", "voxels" }, { true, "d", "integer|real" } };
+		static std::vector<argument_spec> nm_ = { { true, "input", "voxels" }, { true, "d", "length" } };
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
@@ -1934,8 +1990,8 @@ class op_filter : public voxel_operation {
 public:
     const std::vector<argument_spec>& arg_names() const {
         static const std::vector<argument_spec> names{{true,"input","voxels"},
-            {false,"equal","integer|real"},{false,"less","integer|real"},
-            {false,"more","integer|real"},{false,"field","string"}};
+            {false,"equal","length"},{false,"less","length"},
+            {false,"more","length"},{false,"field","string"}};
         return names;
     }
     symbol_value invoke(const scope_map& scope) const {
@@ -1983,8 +2039,8 @@ class op_filter_normal : public voxel_operation {
 public:
     const std::vector<argument_spec>& arg_names() const {
         static const std::vector<argument_spec> names{{true,"input","voxels"},
-            {true,"nx","integer|real"},{true,"ny","integer|real"},
-            {true,"nz","integer|real"},{true,"tol","integer|real"}};
+            {true,"nx","length"},{true,"ny","length"},
+            {true,"nz","length"},{true,"tol","length"}};
         return names;
     }
     symbol_value invoke(const scope_map& scope) const {
@@ -2027,7 +2083,7 @@ template <typename T, typename Storage = chunked_voxel_storage>
 class op_geom : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
-		static std::vector<argument_spec> nm_ = { { true, "input", "voxels" }, { true, "dx", "integer|real" },{ true, "dy", "integer|real" },{ true, "dz", "integer|real" }, { false, "until", "voxels" }, { false, "max", "integer" } };
+		static std::vector<argument_spec> nm_ = { { true, "input", "voxels" }, { true, "dx", "length" },{ true, "dy", "length" },{ true, "dz", "length" }, { false, "until", "voxels" }, { false, "max", "integer" } };
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
@@ -2099,7 +2155,7 @@ template <typename Storage = chunked_voxel_storage>
 class op_traverse : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
-		static std::vector<argument_spec> nm_ = { { true, "input", "voxels" }, { true, "seed", "voxels" }, { false, "depth", "integer|real" }, { false, "connectedness", "integer" }, {false, "type", "string"} };
+		static std::vector<argument_spec> nm_ = { { true, "input", "voxels" }, { true, "seed", "voxels" }, { false, "depth", "length" }, { false, "connectedness", "integer" }, {false, "type", "string"} };
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
@@ -3308,7 +3364,7 @@ template <typename Storage = chunked_voxel_storage>
 class op_set : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
-		static std::vector<argument_spec> nm_ = { { true, "x", "integer|real" }, { true, "y", "integer|real" }, { true, "z", "integer|real" }, { false, "input", "voxels" } };
+		static std::vector<argument_spec> nm_ = { { true, "x", "length" }, { true, "y", "length" }, { true, "z", "length" }, { false, "input", "voxels" } };
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
@@ -3481,14 +3537,15 @@ public:
 
 		for (auto& p : op->arg_names()) {
 			if (function_values.find(p.name) == function_values.end()) {
-				if (p.required) {
+                if (p.required && !op->argument_supplied(p,function_values)) {
 					throw std::runtime_error("No value supplied for " + p.name);
 				} else {
 					continue;
 				}
 			}
 
-			symbol_value_assignment_visitor v(&function_value_symbols[p.name], p.type, context);
+            const auto type=!p.alias_for.empty() && p.type=="real" ? "integer|real" : p.type;
+			symbol_value_assignment_visitor v(&function_value_symbols[p.name], type, context);
 			function_values[p.name].apply_visitor(v);
 		}
 
@@ -3503,8 +3560,10 @@ public:
 			}
 		}
 
+        op->normalize_arguments(function_value_symbols);
 		if (!op->only_local()) {
 			for (auto& p : context) {
+				if(op->is_argument_alias(p.first)) continue;
 				if (function_value_symbols.find(p.first) == function_value_symbols.end()) {
 					function_value_symbols.insert(p);
 				}

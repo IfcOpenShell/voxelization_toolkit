@@ -2,6 +2,7 @@
 import array
 import struct
 import unittest
+from unittest.mock import patch
 import tempfile
 import sys
 from pathlib import Path
@@ -12,6 +13,22 @@ VERTICES = [2.2,2.2,2.2, 3.2,2.2,2.2, 3.2,3.2,2.2, 2.2,3.2,2.2,
 INDICES = [0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7]
 
 class BufferVoxelization(unittest.TestCase):
+    @patch.object(voxec,'default_VOXELSIZE',.25)
+    def test_explicit_length_aliases(self):
+        source=self.mesh(array.array('f',VERTICES),array.array('I',INDICES))
+        legacy=voxec.run('shift',source,1,0,0)
+        integer=voxec.run('shift',source,dxi=1,dyi=0,dzi=0)
+        real=voxec.run('shift',source,dxf=1,dyf=0,dzf=0)
+        self.assertEqual(integer.occupied_bounds(),legacy.occupied_bounds())
+        self.assertEqual(real.occupied_bounds()[0][0],source.occupied_bounds()[0][0]+4)
+        self.assertEqual(integer.occupied_bounds()[0][0],source.occupied_bounds()[0][0]+1)
+        for kwargs in ({'dx':1,'dxi':1,'dyi':0,'dzi':0},{'dxi':1,'dxf':1,'dyi':0,'dzi':0}):
+            with self.assertRaisesRegex(RuntimeError,'multiple times'):
+                voxec.run('shift',source,**kwargs)
+        with self.assertRaises(RuntimeError):
+            voxec.run('shift',source,dxi=1.5,dyi=0,dzi=0)
+        with self.assertRaisesRegex(RuntimeError,'32-bit'):
+            voxec.run('shift',source,dxi=2**40,dyi=0,dzi=0)
     def test_exterior_corner_seeds_and_bounds_switch(self):
         grid=voxec.chunked_voxel_storage(0.,0.,0.,1.,8,8,8,4)
         self.assertEqual(voxec.run('count',voxec.run('exterior',grid)),0)

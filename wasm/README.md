@@ -26,6 +26,12 @@ Call `dispose()` on returned voxel objects to release native memory. Operations
 are synchronous; use a Web Worker for expensive operations in a browser.
 This build excludes IFC file parsing, OCCT shape commands and CUDA.
 
+Arguments declared as `length` also expose explicit integer (`i`) and real (`f`)
+aliases. For example, `{dxi: 1, dyi: 0, dzi: 0}` shifts by one voxel, while
+`{dxf: 1, dyf: 0, dzf: 0}` shifts by one model unit. This works even when JS
+serializes the number as an integer. Supply only one form of each argument;
+`toolkit.commands()` lists the generated aliases.
+
 `grid.getDomain()` (alias `get_domain()`) returns a flat typed array over
 `grid.occupiedBounds()`, including zeros between occupied voxels. XYZ order has
 Z varying fastest. Bits and uint8 values use `Uint8Array` (bits are unpacked to

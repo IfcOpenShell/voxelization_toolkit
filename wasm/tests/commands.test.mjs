@@ -12,6 +12,23 @@ beforeAll(async()=>{ toolkit=await initVoxelization({voxelSize:.25,chunkSize:4})
 afterEach(()=>{ for(const value of owned) value.dispose(); owned=[]; expect(toolkit.liveHandles).toBe(0); });
 
 describe('compiled WASM command registry',()=>{
+  it('expands length arguments into explicit integer and real aliases',()=>{
+    const source=cube(),specs=toolkit.commands().shift;
+    expect(specs.slice(0,6).map(s=>s.name)).toEqual(['input','dx','dy','dz','until','max']);
+    expect(specs.find(s=>s.name==='dxi')).toEqual({name:'dxi',type:'integer',required:false});
+    expect(specs.find(s=>s.name==='dxf')).toEqual({name:'dxf',type:'real',required:false});
+    const integer=keep(toolkit.run('shift',[source],{dxi:1,dyi:0,dzi:0}));
+    const real=keep(toolkit.run('shift',[source],{dxf:1,dyf:0,dzf:0}));
+    const legacy=keep(toolkit.run('shift',[source,1,0,0]));
+    expect(integer.occupiedBounds()).toEqual(legacy.occupiedBounds());
+    expect(integer.occupiedBounds()[0][0]).toBe(source.occupiedBounds()[0][0]+1);
+    expect(real.occupiedBounds()[0][0]).toBe(source.occupiedBounds()[0][0]+4);
+    expect(()=>toolkit.run('shift',[source],{dx:1,dxi:1,dyi:0,dzi:0})).toThrow(/multiple times/);
+    expect(()=>toolkit.run('shift',[source],{dxi:1,dxf:1,dyi:0,dzi:0})).toThrow(/multiple times/);
+    expect(()=>toolkit.run('shift',[source],{dxi:1.5,dyi:0,dzi:0})).toThrow(/integer/);
+    expect(()=>toolkit.run('shift',[source],{dyi:0,dzi:0})).toThrow(/Missing required.*dx/);
+    expect(keep(toolkit.run('filter',[source],{equali:1})).count()).toBe(source.count());
+  });
   it('fills opposite sides of a midplane with configurable exterior corner seeds',()=>{
     const grid=cube(),info=grid.info();
     const midZ=info.origin[2]+info.extents[2]*info.voxelSize/2;
