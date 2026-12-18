@@ -12,6 +12,25 @@ beforeAll(async()=>{ toolkit=await initVoxelization({voxelSize:.25,chunkSize:4})
 afterEach(()=>{ for(const value of owned) value.dispose(); owned=[]; expect(toolkit.liveHandles).toBe(0); });
 
 describe('compiled WASM command registry',()=>{
+  it('fills opposite sides of a midplane with configurable exterior corner seeds',()=>{
+    const grid=cube(),info=grid.info();
+    const midZ=info.origin[2]+info.extents[2]*info.voxelSize/2;
+    const plane=keep(toolkit.run('plane',[grid,0,0,1,-midZ]));
+    expect(()=>toolkit.run('exterior',[plane])).toThrow(/padding/);
+    expect(()=>toolkit.run('exterior',[plane],{test_bounds:true})).toThrow(/padding/);
+    const low=keep(toolkit.run('exterior',[plane],{test_bounds:false,seed:'minx_miny_minz'}));
+    const high=keep(toolkit.run('exterior',[plane],{test_bounds:false,seed:'minx_miny_maxz'}));
+    expect(low.count()).toBeGreaterThan(0);
+    expect(high.count()).toBeGreaterThan(0);
+    expect(keep(toolkit.run('intersect',[low,high])).count()).toBe(0);
+    const covered=keep(toolkit.run('union',[keep(toolkit.run('union',[plane,low])),high]));
+    expect(covered.count()).toBe(info.extents.reduce((n,v)=>n*v,1));
+    expect(covered.getDomain().every(v=>v===1)).toBe(true);
+    const empty=keep(toolkit.run('zeros',[grid]));
+    expect(keep(toolkit.run('exterior',[empty])).count()).toBe(0);
+    expect(keep(toolkit.run('exterior',[empty],{test_bounds:false})).count()).toBe(covered.count());
+    expect(()=>toolkit.run('exterior',[plane],{test_bounds:false,seed:'invalid'})).toThrow(/seed/);
+  });
   it('exposes semantic descriptors independently of storage size',()=>{
     for(const [type,bits] of [['bit',1],['uint8',8],['uint32',32],['normal_curvature',64]]) {
       const grid=cube({type});

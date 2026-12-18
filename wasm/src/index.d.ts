@@ -6,7 +6,7 @@ export interface ProgressEvent {
 }
 export type BufferInput = ArrayBuffer | ArrayBufferView;
 export type DomainArray = Uint8Array | Uint32Array | Float32Array;
-export type Argument = number | string | string[] | BufferInput | VoxelGrid | null;
+export type Argument = number | boolean | string | string[] | BufferInput | VoxelGrid | null;
 export interface VoxelDescriptor { name: string; bits: number; }
 export interface GridInfo {
   voxelSize: number; chunkSize: number; valueBits: number; count: number;

@@ -529,31 +529,35 @@ public:
 	bool start_outside;
 	bool invert;
 	bool subtract_input;
+    bool test_bounds = true;
+    boost::optional<vec_n<3,size_t>> seed;
 
 	traversal_voxel_filler() : output(nullptr), start_outside(false), invert(true), subtract_input(true) {}
 
 	chunked_voxel_storage* operator()(chunked_voxel_storage* storage) {
-		if (storage->count() == 0) {
+		if ((storage->extents()==size_t(0)).any() || (storage->count() == 0 && (!start_outside || test_bounds))) {
 			// Don't attempt to fill empty surface
 			return storage->copy();
 		}
 
-		if (start_outside && (storage->bounds()[0] == make_vec<size_t>(0, 0, 0)).all()) {
+		if (start_outside && test_bounds && (storage->bounds()[0] == make_vec<size_t>(0, 0, 0)).all()) {
 			throw std::runtime_error("Not enough padding for outside fill");
 		}
 
 		visitor<> v;
-		auto seed = start_outside
-			? (storage->bounds()[0] - make_vec(size_t(1), size_t(1), size_t(1)))
+        auto seed_index = seed ? *seed : start_outside
+            ? (test_bounds ? storage->bounds()[0] - make_vec<size_t>(1,1,1) : make_vec<size_t>(0,0,0))
 			: (storage->bounds()[0] + storage->bounds()[1]) / 2U;
 
-		if ((seed >= storage->extents()).any()) {
+		if ((seed_index >= storage->extents()).any()) {
 			throw std::runtime_error("Not enough padding for outside fill");
 		}
 
+        if(seed && storage->Get(seed_index)) throw std::runtime_error("Selected fill seed is occupied");
 		// Make sure seed is 0
-		while (storage->Get(seed)) {
-			seed.get<0>() += 1;
+		while (storage->Get(seed_index)) {
+            if(++seed_index.get<0>() >= storage->extents().get<0>())
+                throw std::runtime_error("No empty voxel found for fill seed");
 		}
 
 		if (output == nullptr) {
@@ -573,9 +577,9 @@ public:
 			
 			progress(static_cast<float>(processed) / (processed + v.queue.size()));
 
-		}, storage, seed);
+		}, storage, seed_index);
 
-		if (start_outside && !v.went_out_of_bounds) {
+		if (start_outside && test_bounds && !v.went_out_of_bounds) {
 			throw std::runtime_error("Failed to select seed out of voxel volume");
 		}
 

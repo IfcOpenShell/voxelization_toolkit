@@ -1794,15 +1794,34 @@ template <typename Storage = chunked_voxel_storage>
 class op_volume_inverted : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
-		static std::vector<argument_spec> nm_ = { { true, "input", "voxels" } };
+		static std::vector<argument_spec> nm_ = { { true, "input", "voxels" },
+            {false,"test_bounds","integer"},{false,"seed","string"} };
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
 		Storage* voxels = scope.get_value<Storage*>("input");
-		threaded_post_process<traversal_voxel_filler_inverted> tpp(1);
-		tpp.set_progress_callback(application_progress_callback);
-		tpp.silent = silent;
-		return tpp(voxels);
+        traversal_voxel_filler filler;
+        filler.start_outside=true;
+        filler.invert=false;
+        filler.test_bounds=scope.get_value_or<int>("test_bounds",1)!=0;
+        if(scope.has("seed")) {
+            const auto corner=scope.get_value<std::string>("seed");
+            if(corner.size()!=14 || corner[4]!='_' || corner[9]!='_')
+                throw std::invalid_argument("exterior seed must specify minx/maxx_miny/maxy_minz/maxz");
+            auto position=make_vec<size_t>(0,0,0);
+            for(size_t a=0;a<3;++a) {
+                const auto part=corner.substr(a*5,4);
+                const std::string axis(1,"xyz"[a]);
+                if(part=="max"+axis) position.get(a)=voxels->extents().get(a)-1;
+                else if(part!="min"+axis)
+                    throw std::invalid_argument("exterior seed must specify minx/maxx_miny/maxy_minz/maxz");
+            }
+            filler.seed=position;
+        }
+        filler.set_progress_callback(application_progress_callback);
+        filler.silent=silent;
+        try { return filler(voxels); }
+        catch(...) { delete filler.output; throw; }
 	}
 };
 

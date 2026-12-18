@@ -148,7 +148,53 @@ TEST(FilterNormal, RejectsInvalidTypesDirectionsAndThresholds) {
     scope["tol"]=function_arg_value_type(.1);scope["input"]=&bits;
     EXPECT_THROW(invoke("filter_normal",scope),std::invalid_argument);
 }
+TEST(Exterior, AllCornerNamesEmptyInputAndSeedValidation) {
+    chunked_voxel_storage grid(-8.,-8.,-8.,1.,8,8,8,4);
+    scope_map scope;scope["input"]=&grid;
+    EXPECT_EQ(invoke("exterior",scope)->count(),0);
+    scope["test_bounds"]=function_arg_value_type(0);
+    EXPECT_EQ(invoke("exterior",scope)->count(),512);
+    for(size_t x=0;x<8;++x) for(size_t y=0;y<8;++y) grid.Set(make_vec<size_t>(x,y,4));
+    for(const char* x:{"minx","maxx"}) for(const char* y:{"miny","maxy"}) for(const char* z:{"minz","maxz"}) {
+        scope["seed"]=function_arg_value_type(std::string(x)+"_"+y+"_"+z);
+        auto fill=invoke("exterior",scope);
+        EXPECT_EQ(fill->count(),size_t(std::string(z)=="minz"?256:192));
+    }
+    for(const char* invalid:{"", "minx_miny", "minx_minz_miny", "minx_miny_mid_z", "MINX_MINY_MINZ"}) {
+        scope["seed"]=function_arg_value_type(std::string(invalid));
+        EXPECT_THROW(invoke("exterior",scope),std::invalid_argument);
+    }
+    scope["seed"]=function_arg_value_type(std::string("minx_miny_minz"));
+    grid.Set(make_vec<size_t>(0,0,0));
+    EXPECT_THROW(invoke("exterior",scope),std::runtime_error);
+}
 #ifndef WITH_OCCT
+TEST(Exterior, OppositeCornerFillsAndMidplaneCoverFullDomain) {
+    constexpr size_t NX=16,NY=16,NZ=16;
+    chunked_voxel_storage grid(0.,0.,0.,1.,NX,NY,NZ,4);
+    scope_map plane_scope;plane_scope["input"]=&grid;
+    plane_scope["a"]=function_arg_value_type(0.);plane_scope["b"]=function_arg_value_type(0.);
+    plane_scope["c"]=function_arg_value_type(1.);plane_scope["d"]=function_arg_value_type(-double(NZ)/2);
+    auto plane=invoke("plane",plane_scope);
+    scope_map scope;scope["input"]=plane.get();
+    EXPECT_THROW(invoke("exterior",scope),std::runtime_error);
+    scope["test_bounds"]=function_arg_value_type(0);
+    scope["seed"]=function_arg_value_type(std::string("minx_miny_minz"));
+    auto low=invoke("exterior",scope);
+    scope["seed"]=function_arg_value_type(std::string("minx_miny_maxz"));
+    auto high=invoke("exterior",scope);
+    EXPECT_EQ(low->count(),NX*NY*(NZ/2-1));
+    EXPECT_EQ(high->count(),NX*NY*(NZ/2-1));
+    std::unique_ptr<chunked_voxel_storage> overlap(low->boolean_intersection(high.get()));
+    EXPECT_EQ(overlap->count(),0);
+    std::unique_ptr<chunked_voxel_storage> covered(plane->boolean_union(low.get()));
+    covered->boolean_union_inplace(high.get());
+    EXPECT_EQ(covered->count(),NX*NY*NZ);
+    for(size_t x=0;x<NX;++x) for(size_t y=0;y<NY;++y) for(size_t z=0;z<NZ;++z)
+        ASSERT_TRUE(covered->Get(make_vec(x,y,z)));
+    scope.erase("seed");
+    EXPECT_EQ(invoke("exterior",scope)->count(),low->count());
+}
 TEST(Plane, NativeMasksMatchIndependentCellAndCenterTests) {
     chunked_voxel_storage input(-4.,-8.,-12.,.5,8,8,8,4);
     const std::vector<std::array<double,4>> planes{{1,0,0,2.25},{0,1,0,6.25},

@@ -12,6 +12,22 @@ VERTICES = [2.2,2.2,2.2, 3.2,2.2,2.2, 3.2,3.2,2.2, 2.2,3.2,2.2,
 INDICES = [0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7]
 
 class BufferVoxelization(unittest.TestCase):
+    def test_exterior_corner_seeds_and_bounds_switch(self):
+        grid=voxec.chunked_voxel_storage(0.,0.,0.,1.,8,8,8,4)
+        self.assertEqual(voxec.run('count',voxec.run('exterior',grid)),0)
+        self.assertEqual(voxec.run('count',voxec.run('exterior',grid,test_bounds=False)),512)
+        for x in range(8):
+            for y in range(8):
+                grid.set(x,y,4,True)
+        with self.assertRaisesRegex(RuntimeError,'padding'):
+            voxec.run('exterior',grid)
+        low=voxec.run('exterior',grid,test_bounds=False,seed='minx_miny_minz')
+        high=voxec.run('exterior',grid,test_bounds=False,seed='minx_miny_maxz')
+        self.assertEqual(voxec.run('count',low),256)
+        self.assertEqual(voxec.run('count',high),192)
+        covered=voxec.run('union',voxec.run('union',grid,low),high)
+        self.assertEqual(voxec.run('count',covered),512)
+
     def test_occupied_bounds(self):
         grid=voxec.chunked_voxel_storage(-4.,-8.,-12.,1.,8,8,8,4)
         self.assertIsNone(grid.occupied_bounds())

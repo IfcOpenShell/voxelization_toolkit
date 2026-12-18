@@ -354,9 +354,23 @@ filename|Y|string
 
 Computes the exterior of `input` by starting traversal from a point outside of the bounding box of `input`.
 
+`test_bounds` defaults to `1`/`true`, retaining the padding and outside-fill
+checks. Set it to `0`/`false` to fill connected empty voxels regardless of those
+checks, including on an empty input. Without an explicit seed, this mode starts
+at local voxel `(0,0,0)`.
+
+`seed` optionally selects a corner of the full grid domain: one of `minx`/`maxx`,
+`miny`/`maxy`, and `minz`/`maxz`, joined by underscores, such as
+`minx_miny_minz` or `minx_miny_maxz`. Maxima select the last voxel on each axis.
+The chosen corner must be empty. With bounds testing enabled and no seed,
+the existing automatic seed selection is retained. The input barrier is excluded
+from the result; union it with the fills when checking full-domain coverage.
+
 name|required|type
 ---|---|---
 input|Y|voxels
+test_bounds|N|integer (boolean accepted by Python/JS)
+seed|N|string
 
 ### fill_gaps()
 

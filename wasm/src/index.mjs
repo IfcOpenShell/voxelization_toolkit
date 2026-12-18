@@ -191,6 +191,7 @@ class Toolkit {
   get liveHandles() { return this.module._voxec_live_handles(); }
   commands() { return this.json(this.module._voxec_commands()); }
   encode(value, temporaries) {
+    if (typeof value === 'boolean') return value ? 1 : 0;
     if (value instanceof WasmValue) return { $handle: state(value, this).id };
     const view = bufferView(value);
     if (view) {
