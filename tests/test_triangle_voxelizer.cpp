@@ -9,6 +9,38 @@
 #include <random>
 
 namespace {
+// Independent convex clipping oracle. Clip against the closed box, then reject
+// intersections confined to any excluded upper face of the half-open box.
+bool half_open_overlap(const double center[3],const double half[3],const double triangle[3][3]) {
+    std::vector<std::array<double,3>> polygon;
+    for(int i=0;i<3;++i) polygon.push_back({triangle[i][0]-center[0],triangle[i][1]-center[1],triangle[i][2]-center[2]});
+    for(int axis=0;axis<3;++axis) for(int side:{-1,1}) {
+        if(polygon.empty()) return false;
+        std::vector<std::array<double,3>> clipped;
+        auto previous=polygon.back();
+        double previous_distance=side*previous[axis]-half[axis];
+        for(const auto& current:polygon) {
+            const double distance=side*current[axis]-half[axis];
+            if((previous_distance<=0)!=(distance<=0)) {
+                const double t=previous_distance/(previous_distance-distance);
+                std::array<double,3> point;
+                for(int a=0;a<3;++a) point[a]=previous[a]+t*(current[a]-previous[a]);
+                point[axis]=side*half[axis];
+                clipped.push_back(point);
+            }
+            if(distance<=0) clipped.push_back(current);
+            previous=current;previous_distance=distance;
+        }
+        polygon=std::move(clipped);
+    }
+    if(polygon.empty()) return false;
+    for(int axis=0;axis<3;++axis) {
+        double minimum=half[axis];
+        for(const auto& point:polygon) minimum=std::min(minimum,point[axis]);
+        if(minimum>=half[axis]) return false;
+    }
+    return true;
+}
 voxelizer_options test_options() {
     const auto backend = std::getenv("VOXEL_TEST_BACKEND");
     return select_voxelizer("two_pass", backend ? backend : "cpu");
@@ -21,7 +53,7 @@ protected:
         engine = std::make_unique<triangle_voxelizer>(test_options());
     }
 
-    // Independent existing triangle-box predicate, exhaustively over the domain.
+    // Independent half-open clipping predicate, exhaustively over the domain.
     // No binning or candidate clipping is shared with the implementation.
     void compare(const std::vector<std::array<std::array<double, 3>, 3>>& triangles, chunked_voxel_storage& actual, double epsilon = 0.) {
         std::unique_ptr<chunked_voxel_storage> expected(actual.empty_copy());
@@ -36,7 +68,7 @@ protected:
                         double v[3][3];
                         for (size_t corner = 0; corner < 3; ++corner)
                             std::copy(triangle[corner].begin(), triangle[corner].end(), v[corner]);
-                        if (triBoxOverlap(center, half, v)) { expected->Set(make_vec(x,y,z)); break; }
+                        if (half_open_overlap(center, half, v)) { expected->Set(make_vec(x,y,z)); break; }
                     }
                 }
         engine->Convert(triangles, actual, epsilon);
@@ -65,7 +97,7 @@ TEST(VoxelizerSelection, ValidatesNamesAndUnavailableBackend) {
 TEST_F(TriangleVoxelizer, ClippingBoundariesAndNonByteAlignedChunks) {
     std::vector<std::array<std::array<double, 3>, 3>> triangles{
         {{{0, 0, 0}, {12, 0, 0}, {0, 12, 0}}},           // domain boundary
-        {{{6, 1, 1}, {6, 11, 1}, {6, 1, 11}}},           // chunk boundary, touches both sides
+        {{{6, 1, 1}, {6, 11, 1}, {6, 1, 11}}},           // chunk boundary, positive-side owner
         {{{-4, 4, 5}, {9, 4, 5}, {4, 15, 6}}},           // partly outside
         {{{-9, -9, -9}, {-4, -9, -9}, {-9, -4, -9}}},   // entirely outside
         {{{12, 1, 1}, {12, 9, 1}, {12, 1, 9}}},          // upper domain boundary

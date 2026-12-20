@@ -90,9 +90,8 @@ arena_vector<indexed_triangle_range> decode_indexed_ranges(const binary_buffer& 
     return ranges;
 }
 bool indexed_triangle_range::intersects_domain(const chunked_voxel_storage& domain,double epsilon,
-    voxelizer_execution_mode mode) const {
+    voxelizer_execution_mode) const {
     const auto counts=domain.num_chunks();
-    const auto extent=domain.extents();
     const auto cs=domain.chunk_size();
     const double size=domain.voxel_size();
     size_t lo[3],hi[3];
@@ -103,27 +102,13 @@ bool indexed_triangle_range::intersects_domain(const chunked_voxel_storage& doma
         const double guard=64*std::numeric_limits<double>::epsilon()*magnitude;
         const double lower=std::nextafter(lower_[a]-guard,-std::numeric_limits<double>::infinity());
         const double upper=std::nextafter(upper_[a]+guard,std::numeric_limits<double>::infinity());
-        double first,last;
-        if(mode==voxelizer_execution_mode::two_pass) {
-            // Match triangle_voxelizer::Convert: normalize first, then epsilon
-            // in voxel units, then chunk projection. World-space tests can lose
-            // near-face contacts introduced by that normalization.
-            const double low=(lower-domain.origin().get(a))/size;
-            const double high=(upper-domain.origin().get(a))/size;
-            const double e=epsilon/size;
-            if(!std::isfinite(low) || !std::isfinite(high) || !std::isfinite(e))
-                return true; // Cannot certify rejection; leave validation to the executor.
-            first=std::ceil((low-e)/cs)-1.;last=std::floor((high+e)/cs);
-        } else {
-            // Match rasterize_single_pass, including clipping in voxel units.
-            const double low=(lower-domain.origin().get(a)-epsilon)/size;
-            const double high=(upper-domain.origin().get(a)+epsilon)/size;
-            if(high<0 || low>double(extent.get(a))) return false;
-            if(!std::isfinite(low) || !std::isfinite(high))
-                return true;
-            first=std::floor(std::max(0.,std::ceil(low)-1.)/cs);
-            last=std::floor(std::min(double(extent.get(a)-1),std::floor(high))/cs);
-        }
+        // Both executors use half-open cells and divide before removing the
+        // integer grid offset. The outward guard above affects culling only.
+        const double origin=double(domain.grid_offset().get(a))*double(cs);
+        const double low=lower/size-origin,high=upper/size-origin,e=epsilon/size;
+        if(!std::isfinite(low) || !std::isfinite(high) || !std::isfinite(e))
+            return true; // Cannot certify rejection; leave validation to the executor.
+        const double first=std::floor((low-e)/cs),last=std::floor((high+e)/cs);
         if(last<0 || first>=double(counts.get(a))) return false;
         lo[a]=size_t(std::max(0.,first));hi[a]=size_t(std::min(double(counts.get(a)-1),last));
     }

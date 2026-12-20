@@ -236,7 +236,7 @@ TEST(Exterior, OppositeCornerFillsAndMidplaneCoverFullDomain) {
     auto low=invoke("exterior",scope);
     scope["seed"]=function_arg_value_type(std::string("minx_miny_maxz"));
     auto high=invoke("exterior",scope);
-    EXPECT_EQ(low->count(),NX*NY*(NZ/2-1));
+    EXPECT_EQ(low->count(),NX*NY*(NZ/2));
     EXPECT_EQ(high->count(),NX*NY*(NZ/2-1));
     std::unique_ptr<chunked_voxel_storage> overlap(low->boolean_intersection(high.get()));
     EXPECT_EQ(overlap->count(),0);
@@ -268,7 +268,10 @@ TEST(Plane, NativeMasksMatchIndependentCellAndCenterTests) {
                     const double v=plane[0]*(cx+dx*.25)+plane[1]*(cy+dy*.25)+plane[2]*(cz+dz*.25)+plane[3];
                     minimum=std::min(minimum,v);maximum=std::max(maximum,v);
                 }
-                expected=minimum<=0 && maximum>=0;
+                const bool minimum_attained=plane[0]>=0 && plane[1]>=0 && plane[2]>=0;
+                const bool maximum_attained=plane[0]<=0 && plane[1]<=0 && plane[2]<=0;
+                expected=(minimum<0 || (minimum==0 && minimum_attained))
+                    && (maximum>0 || (maximum==0 && maximum_attained));
             }
             EXPECT_EQ(output->Get(make_vec<size_t>(x,y,z)),expected) << name << ": " << x << "," << y << "," << z;
             expected_count+=expected;

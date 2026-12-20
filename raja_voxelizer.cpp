@@ -3,6 +3,7 @@
 
 #include <stdexcept>
 #include <new>
+#include <cmath>
 #ifndef VOXEL_CUDA_PLUGIN
 #include "storage_arena.h"
 #endif

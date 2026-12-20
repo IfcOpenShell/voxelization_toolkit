@@ -10,13 +10,15 @@
    only on success; destroy must not throw. Input pointers are borrowed only for
    the duration of the call; retain copies when needed between passes.
 
-   Coordinates and epsilon are in voxel-grid units. Each triangle contains nine
-   doubles (three XYZ vertices), and each origin contains three voxel indices.
+   Coordinates and epsilon are in voxel-grid units. Each triangle contains 12
+   doubles: three XYZ vertices relative to a triangle-local integral anchor,
+   followed by that anchor's three integral grid-local offsets. Each origin
+   contains three grid-local voxel indices. Offsets stay separate until overlap.
    coarse outputs one hit byte per triangle/chunk pair and retains triangles.
    prepare retains compacted triangle IDs. detailed uses chunk_count+1 offsets
    into those IDs, and outputs chunk_size*chunk_size*ceil(chunk_size/8) bytes per
    chunk: X fastest, then Y, then groups of eight Z cells packed low-bit first. */
-#define VOXEL_BACKEND_ABI 1u
+#define VOXEL_BACKEND_ABI 2u
 #ifdef _WIN32
 #define VOXEL_PLUGIN_EXPORT __declspec(dllexport)
 #else

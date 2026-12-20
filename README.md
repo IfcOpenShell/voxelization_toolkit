@@ -798,6 +798,20 @@ also accepts `execution_mode="single_pass"`, and requires no geometry SDK.
 Optional `grid` fixes origin, bounds and chunk layout (sizes must match); geometry
 outside it is clipped. Otherwise nonnegative `padding` expands bounds in voxels.
 
+Triangle rasterization and grid-native plane masks use half-open cells
+`[i,i+1)` on each axis: an exact boundary belongs to its positive-side cell.
+No numerical epsilon is added to overlap tests. Conservative range culling may
+retain extra candidates, but only the overlap predicate marks occupied voxels.
+Explicit `epsilon` still expands cells when
+requested by the caller. Both indexed execution modes preserve fractional vertex
+coordinates separately from integral grid-local offsets; changing an allocated
+origin therefore does not change boundary ownership. Model-space offsets remain
+available; absolute vertex coordinates are not converted to `int64`.
+
+The triangle backend buffer now has 12 doubles per triangle (nine relative vertex
+components followed by three integral local offsets). Backend plugin ABI is **2**;
+existing CUDA plugins must be rebuilt, and incompatible binaries are rejected.
+
 Optional `ranges` contains little-endian UInt32 `(first_triangle, triangle_count)` pairs
 covering all triangles in order, without gaps, overlap or empty groups.
 Surface mode combines all triangles; volume mode fills each range independently

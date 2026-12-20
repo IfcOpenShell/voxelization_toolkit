@@ -2,6 +2,7 @@
 #include "triangle_voxelizer.h"
 #include "indexed_geometry.h"
 #include "triangle_backend.h"
+#include "kernels/triangle_layout.h"
 #include "storage.h"
 #include <algorithm>
 #include <chrono>
@@ -57,7 +58,7 @@ void triangle_voxelizer::Convert(const indexed_triangle_source& input,
         return ms;
     };
     if (input.empty()) return;
-    kernel_size(input.size() * 9);
+    kernel_size(input.size() * VOXEL_TRIANGLE_VALUES);
     const int cs = kernel_size(storage.chunk_size());
     const auto counts = storage.num_chunks();
     for (int axis = 0; axis < 3; ++axis) kernel_size(storage.extents().get(axis));
@@ -67,15 +68,20 @@ void triangle_voxelizer::Convert(const indexed_triangle_source& input,
     epsilon /= storage.voxel_size();
     if (!std::isfinite(epsilon)) throw std::invalid_argument("Invalid voxelizer epsilon in voxel units");
 
-    // Translate before uploading to retain precision for georeferenced models.
+    // Keep grid-local buffers, but divide before subtracting the integer grid
+    // offset. Reconstructing that offset through a floating world origin makes
+    // boundary ownership depend on the allocated domain.
     arena_vector<double> triangles;
-    triangles.reserve(input.size()*9);
+    triangles.reserve(input.size()*VOXEL_TRIANGLE_VALUES);
     input.for_each([&](const std::array<std::array<double, 3>, 3>& triangle) {
+        double anchor[3];
+        for (int a=0;a<3;++a) anchor[a]=std::floor(triangle[0][a]/storage.voxel_size());
         for (int i = 0; i < 9; ++i) {
-            const double value = (triangle[i/3][i%3] - storage.origin().get(i%3)) / storage.voxel_size();
+            const double value = triangle[i/3][i%3] / storage.voxel_size() - anchor[i%3];
             if (!std::isfinite(value)) throw std::invalid_argument("Non-finite triangle coordinate");
             triangles.push_back(value);
         }
+        for (int a=0;a<3;++a) triangles.push_back(anchor[a]-double(storage.grid_offset().get(a))*double(cs));
     });
 
     // Broad phase: only enumerate chunks in each triangle's clipped AABB.
@@ -88,10 +94,11 @@ void triangle_voxelizer::Convert(const indexed_triangle_source& input,
         size_t lo[3], hi[3];
         bool outside = false;
         for (int a = 0; a < 3; ++a) {
-            const double v0 = triangles[9*t+a], v1 = triangles[9*t+3+a], v2 = triangles[9*t+6+a];
-            // Closed boxes: a triangle exactly on a chunk boundary touches both sides.
-            const double first = std::ceil((std::min({v0,v1,v2})-epsilon)/cs)-1.;
-            const double last = std::floor((std::max({v0,v1,v2})+epsilon)/cs);
+            const double v0 = triangles[VOXEL_TRIANGLE_VALUES*t+a], v1 = triangles[VOXEL_TRIANGLE_VALUES*t+3+a], v2 = triangles[VOXEL_TRIANGLE_VALUES*t+6+a];
+            const double offset=triangles[VOXEL_TRIANGLE_VALUES*t+9+a];
+            // A boundary-only triangle belongs to the chunk on its positive side.
+            const double first = std::floor((offset+std::floor(std::min({v0,v1,v2})-epsilon))/cs);
+            const double last = std::floor((offset+std::floor(std::max({v0,v1,v2})+epsilon))/cs);
             if (last < 0. || first >= double(counts.get(a))) { outside = true; break; }
             lo[a] = static_cast<size_t>(std::max(0., first));
             hi[a] = static_cast<size_t>(std::min(double(counts.get(a))-1., last));

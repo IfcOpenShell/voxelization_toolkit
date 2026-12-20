@@ -1644,7 +1644,7 @@ public:
 #else
 // Grid-native plane and halfspace masks for builds without OCCT.
 // Halfspace voxel centers satisfy a*x + b*y + c*z + d <= 0.
-// Plane voxels have closed cells intersecting a*x + b*y + c*z + d = 0.
+// Plane voxels have half-open cells intersecting a*x + b*y + c*z + d = 0.
 template <int plane_or_halfspace=0, typename Storage = chunked_voxel_storage>
 class op_plane : public voxel_operation {
 public:
@@ -1665,32 +1665,38 @@ public:
         const bit_t format{};
         std::unique_ptr<Storage> result(input->empty_copy_as(&format));
         const auto cs = input->chunk_size();
-        const auto origin = input->grid_offset().template as<double>() * (double(cs)*input->voxel_size());
+        const auto origin = input->grid_offset().template as<double>() * double(cs);
         const auto chunks = input->num_chunks();
-        const double radius=plane_or_halfspace==0 ? .5*input->voxel_size()*
+        const double plane_d=d/input->voxel_size();
+        if(!std::isfinite(plane_d)) throw std::invalid_argument("Non-finite plane in voxel coordinates");
+        const bool lower_open=normal[0]<0 || normal[1]<0 || normal[2]<0;
+        const bool upper_open=normal[0]>0 || normal[1]>0 || normal[2]>0;
+        const double radius=plane_or_halfspace==0 ? .5*
             (std::abs(normal[0])+std::abs(normal[1])+std::abs(normal[2])) : 0.;
+        auto above=[&](double value) { return plane_or_halfspace==0 && lower_open ? value<radius : value<=radius; };
+        auto below=[&](double value) { return plane_or_halfspace!=0 || (upper_open ? value> -radius : value>= -radius); };
         for (size_t z=0;z<chunks.template get<2>();++z)
         for (size_t y=0;y<chunks.template get<1>();++y)
         for (size_t x=0;x<chunks.template get<0>();++x) {
             const auto chunk = make_vec<size_t>(x,y,z);
             const auto lower = chunk * cs;
-            double minimum=d, maximum=d;
+            double minimum=plane_d, maximum=plane_d;
             for (size_t axis=0;axis<3;++axis) {
-                const double lo=origin.get(axis)+(double(lower.get(axis))+.5)*input->voxel_size();
-                const double hi=lo+double(cs-1)*input->voxel_size();
+                const double lo=origin.get(axis)+double(lower.get(axis))+.5;
+                const double hi=lo+double(cs-1);
                 minimum+=std::min(normal[axis]*lo,normal[axis]*hi);
                 maximum+=std::max(normal[axis]*lo,normal[axis]*hi);
             }
-            if (minimum>radius || (plane_or_halfspace==0 && maximum < -radius)) continue;
-            if (maximum<=radius && (plane_or_halfspace!=0 || minimum>=-radius)) {
+            if (!above(minimum) || !below(maximum)) continue;
+            if (above(maximum) && below(minimum)) {
                 result->create_constant(chunk,1); continue;
             }
             for (size_t k=0;k<cs;++k) for (size_t j=0;j<cs;++j) for (size_t i=0;i<cs;++i) {
                 const auto point=lower+make_vec<size_t>(i,j,k);
-                double value=d;
+                double value=plane_d;
                 for (size_t axis=0;axis<3;++axis)
-                    value+=normal[axis]*(origin.get(axis)+(double(point.get(axis))+.5)*input->voxel_size());
-                if (value<=radius && (plane_or_halfspace!=0 || value>=-radius)) result->Set(point);
+                    value+=normal[axis]*(origin.get(axis)+double(point.get(axis))+.5);
+                if (above(value) && below(value)) result->Set(point);
             }
         }
         return result.release();

@@ -1,6 +1,7 @@
 #include "../voxec.h"
 #include "../polyfill.h"
 #include <gtest/gtest.h>
+#include <cmath>
 #include <limits>
 #include <cstring>
 namespace {
@@ -226,4 +227,31 @@ TEST(IndexedGeometry, ProductRangeCullingPreservesFullHierarchicalMasks) {
         EXPECT_EQ(statistics.levels[1].active_triangles,12);
     }
 }
+}
+
+TEST(IndexedGeometry, HalfOpenFacesAreInvariantUnderIndependentGridOrigins) {
+    const std::vector<uint32_t> faces{0,1,2,0,2,3};
+    for (const auto* mode : {"single_pass","two_pass"}) {
+        for (int axis=0;axis<3;++axis) for (double position : {-2.1,0.,2.1}) {
+            std::vector<double> points;
+            for (const auto& pair : {std::array<double,2>{.123,.123}, {.217,.123}, {.217,.217}, {.123,.217}}) {
+                size_t component=0;
+                for(int a=0;a<3;++a) points.push_back(a==axis ? position : pair[component++]);
+            }
+            indexed_voxelization_options options;
+            options.voxel_size=.05;options.chunk_size=16;options.padding=4;
+            options.execution=select_voxelizer(mode);
+            const auto v=buffer(points,buffer_scalar::float64),i=buffer(faces,buffer_scalar::uint32);
+            auto independent=voxelize_indexed_geometry(v,i,options);
+            chunked_voxel_storage reference(make_vec<long>(-6,-6,-6),.05,16,make_vec<size_t>(16,16,16));
+            options.grid=&reference;
+            auto templated=voxelize_indexed_geometry(v,i,options);
+            EXPECT_EQ(independent->count(),9) << mode << ", axis " << axis << ", position " << position;
+            EXPECT_EQ(templated->count(),9);
+            const std::unique_ptr<chunked_voxel_storage> only_independent(independent->boolean_subtraction(templated.get()));
+            const std::unique_ptr<chunked_voxel_storage> only_templated(templated->boolean_subtraction(independent.get()));
+            EXPECT_EQ(only_independent->count(),0);
+            EXPECT_EQ(only_templated->count(),0);
+        }
+    }
 }
