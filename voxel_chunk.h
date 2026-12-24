@@ -516,7 +516,7 @@ public:
 				<< GetNbY() << std::endl
 				<< GetNbZ() << std::endl;
 		} else if (p == file_part_contents) {
-			os.write((char*) data(), size());
+			os.write((char*) data(), size() * sizeof(typename T::storage_type));
 		}
 	}
 

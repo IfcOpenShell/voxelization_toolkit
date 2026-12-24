@@ -20,6 +20,10 @@ int main(int argc, char** argv) {
 		("threads,t", po::value<size_t>(), "number of parallel processing threads")
 		("size,d", po::value<double>(), "voxel size in meters")
 		("padding,p", po::value<size_t>(), "padding around geometry bounding box (default=32)")
+        ("site-local", "enable IfcOpenShell site-local-placement")
+        ("building-local", "enable IfcOpenShell building-local-placement")
+        ("site-local-translation", "ignore translation up to IfcSite, preserving rotation")
+        ("building-local-translation", "ignore translation up to IfcBuilding, preserving rotation")
 		("chunk,c", po::value<size_t>(), "chunk size in number of voxels")
         ("execution-mode", po::value<std::string>()->default_value("single_pass"), "voxelizer execution mode: two_pass or single_pass")
         ("backend", po::value<std::string>()->default_value("cpu"), "executor: cpu or cuda (optional plugin)")
@@ -82,6 +86,8 @@ int main(int argc, char** argv) {
 	if (vmap.count("padding")) {
 		set_padding(vmap["padding"].as<size_t>());
 	}
+    set_local_placements(vmap.count("site-local") != 0, vmap.count("building-local") != 0);
+    set_local_translations(vmap.count("site-local-translation") != 0, vmap.count("building-local-translation") != 0);
     if (vmap.count("storage-dir")) {
         try { set_storage_dir(vmap["storage-dir"].as<std::string>()); }
         catch (const std::exception& e) { std::cerr << e.what() << std::endl; return 1; }

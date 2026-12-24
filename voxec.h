@@ -3,6 +3,9 @@
 #include "voxel_features.h"
 
 #include <functional>
+#include <regex>
+#include <locale>
+#include <codecvt>
 #include <memory>
 #include <Eigen/Dense>
 #include "normal_estimation.h"
@@ -75,6 +78,12 @@ struct filtered_files_t {};
 
 size_t get_padding();
 void set_padding(size_t);
+void set_local_placements(bool site_local, bool building_local);
+bool get_site_local_placement();
+bool get_building_local_placement();
+void set_local_translations(bool site_local, bool building_local);
+bool get_site_local_translation();
+bool get_building_local_translation();
 
 typedef boost::variant<boost::blank, filtered_files_t, geometry_collection_t*, chunked_voxel_storage*, function_arg_value_type, binary_buffer> symbol_value;
 
@@ -408,13 +417,29 @@ template <typename Storage = chunked_voxel_storage>
 class op_create_geometry : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
-		static std::vector<argument_spec> nm_ = { { true, "input", "ifcfile" }, { false, "include", "sequence"}, { false, "exclude", "sequence"}, { false, "optional", "integer"}, { false, "only_transparent", "integer"}, { false, "only_opaque", "integer"} };
+		static std::vector<argument_spec> nm_ = { { true, "input", "ifcfile" }, { false, "include", "sequence"}, { false, "exclude", "sequence"}, { false, "optional", "integer"}, { false, "only_transparent", "integer"}, { false, "only_opaque", "integer"}, {false, "include_name", "string"}, {false, "exclude_name", "string"} };
 		return nm_;
 	}
 		
 	symbol_value invoke(const scope_map& scope) const {
 
 		ifcopenshell::geom::entity_filter ef;
+        // IFC names and script strings are UTF-8. Match wide characters so a
+        // multibyte character is not treated as several independent regex atoms.
+        std::wstring_convert<std::codecvt_utf8<wchar_t>> unicode;
+        auto name_pattern = [&](const char* argument) -> boost::optional<std::wregex> {
+            if (!scope.has(argument)) return boost::none;
+            try {
+                std::wregex pattern;
+                pattern.imbue(std::locale(""));
+                pattern.assign(unicode.from_bytes(scope.get_value<std::string>(argument)));
+                return pattern;
+            } catch (const std::regex_error& error) {
+                throw std::invalid_argument(std::string("Invalid ") + argument + " regex: " + error.what());
+            }
+        };
+        const auto include_name = name_pattern("include_name");
+        const auto exclude_name = name_pattern("exclude_name");
 
 		boost::optional<size_t> threads;
 		if (scope.has("THREADS")) {
@@ -439,6 +464,10 @@ public:
 		const filtered_files_t& ifc_files = scope.get_value<filtered_files_t>("input");
 
 		ifcopenshell::geom::settings settings_surface;
+		settings_surface.get<ifcopenshell::geom::settings::SiteLocalPlacement>().value = get_site_local_placement();
+		settings_surface.get<ifcopenshell::geom::settings::BuildingLocalPlacement>().value = get_building_local_placement();
+		settings_surface.get<ifcopenshell::geom::settings::SiteLocalTranslation>().value = get_site_local_translation();
+		settings_surface.get<ifcopenshell::geom::settings::BuildingLocalTranslation>().value = get_building_local_translation();
 		settings_surface.template get<ifcopenshell::geom::settings::UseElementHierarchy>().value = true;
 		settings_surface.template get<ifcopenshell::geom::settings::IteratorOutput>().value = ifcopenshell::geom::settings::NATIVE;
 		
@@ -523,6 +552,11 @@ public:
                 auto elem = dynamic_cast<elem_t*>(element.get());
                 if (!elem) throw std::runtime_error("IfcOpenShell returned non-native geometry");
 				bool process = true;
+                if (include_name || exclude_name) {
+                    const auto name = unicode.from_bytes(elem->name());
+                    process = (!include_name || std::regex_search(name, *include_name)) &&
+                              (!exclude_name || !std::regex_search(name, *exclude_name));
+                }
 
 				if (boost::to_lower_copy(elem->name()).find("nulpunt") != std::string::npos) {
 					process = false;

@@ -256,6 +256,29 @@ exclude|n|sequence
 optional|n|integer
 only_transparent|n|integer
 only_opaque|n|integer
+include_name|n|string
+exclude_name|n|string
+
+`include_name` and `exclude_name` are case-sensitive ECMAScript regular
+expressions searched within the decoded IFC element Name (not its STEP-escaped
+representation). Use `^` and `$` to require a full-name match. They work alongside
+the existing entity-type and transparency filters: an element must satisfy all
+active filters. When both name patterns match, exclusion wins. Matching uses the
+element's own name, including for building-element parts, rather than its parent's
+name. Missing names are treated as empty strings. Invalid patterns report an
+argument-specific error. Name filtering occurs after iterator geometry creation,
+before compound extraction and this operation's triangulation.
+
+```text
+surfaces = create_geometry(file, exclude={"IfcRailing"}, exclude_name="\w+Einfügepunkt\w+")
+```
+
+Native voxec strings preserve regex backslashes literally; Python callers must
+use a raw string or escape their backslashes. UTF-8 names/patterns are converted
+to wide characters for matching; character classes such as `\w` use the process
+environment's locale. The example matches a decoded name such as
+`NY_Einfügepunkt_Körper:EG:13995293`, including when the IFC stores umlauts using
+STEP `\X\FC` and `\X\F6` escapes.
 
 
 ### describe_components()

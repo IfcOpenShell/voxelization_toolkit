@@ -275,7 +275,7 @@ void execute_statements(scope_map& context, const std::map<std::string, function
 		auto statement_string = boost::lexical_cast<std::string>(st);
 
 		json_logger::message(json_logger::LOG_NOTICE, "executing {statement}", {
-			{"statement", {{"text", statement_string}}}
+			{"statement", {{"text", statement_string}, {"prefix", prefix}, {"index", (long)n}}}
 			});
 
 		auto fnit = functions.find(st.call().name());
@@ -337,6 +337,7 @@ void execute_statements(scope_map& context, const std::map<std::string, function
 			if (voxels) {
 				json_logger::message(json_logger::LOG_NOTICE, "storing {value} in {variable}", {
 					{"variable", {{"name", st.assignee()}}},
+					{"statement", {{"prefix", prefix}, {"index", (long)n}}},
 					{"value", dump_info(voxels)},
 					});
 			}
@@ -451,6 +452,24 @@ void invoke_function_by_name(scope_map& context, const std::string& function_nam
 }
 
 size_t padding_ = 32;
+namespace {
+    bool site_local_placement_ = false;
+    bool building_local_placement_ = false;
+    bool site_local_translation_ = false;
+    bool building_local_translation_ = false;
+}
+void set_local_placements(bool site_local, bool building_local) {
+    site_local_placement_ = site_local;
+    building_local_placement_ = building_local;
+}
+bool get_site_local_placement() { return site_local_placement_; }
+bool get_building_local_placement() { return building_local_placement_; }
+void set_local_translations(bool site_local, bool building_local) {
+    site_local_translation_ = site_local;
+    building_local_translation_ = building_local;
+}
+bool get_site_local_translation() { return site_local_translation_; }
+bool get_building_local_translation() { return building_local_translation_; }
 size_t get_padding() {
 	return padding_;
 }
