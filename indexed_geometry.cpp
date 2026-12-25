@@ -47,6 +47,8 @@ voxel_desc_t descriptor(const std::string& type) {
     if(type == "bit") return bit_t{};
     if(type == "uint8") return voxel_uint8_t{};
     if(type == "uint32") return voxel_uint32_t{};
+    if(type == "float32") return voxel_float32_t{};
+    if(type == "eigenvalues") return eigenvalues_t{};
     if(type == "normal_curvature") return normal_and_curvature_t{};
     throw std::invalid_argument("Unknown voxel value format: " + type);
 }

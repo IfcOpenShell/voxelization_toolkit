@@ -12,6 +12,30 @@ beforeAll(async()=>{ toolkit=await initVoxelization({voxelSize:.25,chunkSize:4})
 afterEach(()=>{ for(const value of owned) value.dispose(); owned=[]; expect(toolkit.liveHandles).toBe(0); });
 
 describe('compiled WASM command registry',()=>{
+  it('reads eigenvalue triples and preserves occupied float zeros through arithmetic',()=>{
+    const source=cube(),eigen=keep(toolkit.run('eigen_value',[source,2],{neighbourhood:'window'}));
+    expect(eigen.valueType()).toEqual({name:'eigenvalues',bits:96});
+    expect(eigen.count()).toBe(source.count());
+    const domain=eigen.getDomain();
+    expect(domain).toBeInstanceOf(Float32Array);
+    expect(domain.length).toBe(source.getDomain().length*3);
+    for(let i=0;i<domain.length;i+=3) {
+      expect(domain[i]).toBeLessThanOrEqual(domain[i+1]);
+      expect(domain[i+1]).toBeLessThanOrEqual(domain[i+2]);
+    }
+    const scalar=keep(toolkit.run('extract_scalar',[eigen],{field:'eigenvalue_2'}));
+    expect(scalar.valueType()).toEqual({name:'float32',bits:32});
+    expect(scalar.getDomain()).toBeInstanceOf(Float32Array);
+    const zero=keep(toolkit.run('elemwise_subtract',[scalar,scalar]));
+    expect(zero.count()).toBe(source.count());
+    expect(zero.getDomain().every(v=>v===0)).toBe(true);
+    expect(zero.getDomain().some(v=>Object.is(v,-0))).toBe(true);
+    expect(keep(toolkit.run('filter',[zero],{equal:0})).count()).toBe(source.count());
+    expect(keep(toolkit.run('elemwise_divide',[scalar,zero])).count()).toBe(0);
+    const p=source.occupiedBounds()[0];
+    expect(eigen.get(...p)).toHaveLength(3);
+    expect(zero.get(...p)===0).toBe(true);
+  });
   it('shift and sweep retain complete normal records through generic value buffers',()=>{
     const source=keep(toolkit.run('normal_estimate',[cube(),2]));
     const original=source.normalSamples();
@@ -71,7 +95,7 @@ describe('compiled WASM command registry',()=>{
     expect(()=>toolkit.run('exterior',[plane],{test_bounds:false,seed:'invalid'})).toThrow(/seed/);
   });
   it('exposes semantic descriptors independently of storage size',()=>{
-    for(const [type,bits] of [['bit',1],['uint8',8],['uint32',32],['normal_curvature',64]]) {
+    for(const [type,bits] of [['bit',1],['uint8',8],['uint32',32],['normal_curvature',64],['float32',32],['eigenvalues',96]]) {
       const grid=cube({type});
       const descriptor={name:type,bits};
       expect(grid.valueType()).toEqual(descriptor);

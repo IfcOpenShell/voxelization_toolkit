@@ -120,6 +120,8 @@ chunked_voxel_storage& grid(uint32_t id) {
 size_t domain_components(const chunked_voxel_storage& value) {
     if(value.has_value_type(bit_t{}) || value.has_value_type(voxel_uint8_t{}) || value.has_value_type(voxel_uint32_t{})) return 1;
     if(value.has_value_type(normal_and_curvature_t{})) return 4;
+    if(value.has_value_type(voxel_float32_t{})) return 1;
+    if(value.has_value_type(eigenvalues_t{})) return 3;
     throw std::invalid_argument("Unsupported domain value format");
 }
 uint64_t domain_index(const vec_n<3,size_t>& p,const vec_n<3,size_t>& shape) {
@@ -174,6 +176,8 @@ size_t copy_domain(chunked_voxel_storage& value,const vec_n<3,size_t>& lo,
         if(value.has_value_type(bit_t{})) { *out++=value.Get(p)?1:0; }
         else if(value.has_value_type(voxel_uint8_t{})) { uint8_t v=0;value.Get(p,&v);*out++=v; }
         else if(value.has_value_type(voxel_uint32_t{})) { uint32_t v=0;value.Get(p,&v);std::memcpy(out,&v,4);out+=4; }
+        else if(value.has_value_type(voxel_float32_t{})) { float v=0;value.Get(p,&v);std::memcpy(out,&v,4);out+=4; }
+        else if(value.has_value_type(eigenvalues_t{})) { eigenvalues_t::storage_type v;value.Get(p,&v);std::memcpy(out,v.components.data(),12);out+=12; }
         else {
             normal_and_curvature_t::storage_type v;value.Get(p,&v);
             const auto decoded=v.convert<float>();
@@ -353,6 +357,8 @@ EMSCRIPTEN_KEEPALIVE const char* voxec_grid_get(uint32_t id,int x,int y,int z) {
         if(value.has_value_type(bit_t{})) return value.Get(index);
         if(value.has_value_type(voxel_uint8_t{})) { uint8_t result=0; value.Get(index,&result); return result; }
         if(value.has_value_type(voxel_uint32_t{})) { uint32_t result=0; value.Get(index,&result); return result; }
+        if(value.has_value_type(voxel_float32_t{})) { float v=0;value.Get(index,&v);return v; }
+        if(value.has_value_type(eigenvalues_t{})) { eigenvalues_t::storage_type v;value.Get(index,&v);if(!v) return nullptr;return json(v.components); }
         if(!value.has_value_type(normal_and_curvature_t{})) throw std::invalid_argument("Unsupported voxel value type");
         normal_and_curvature_t::storage_type result;
         value.Get(index,&result);

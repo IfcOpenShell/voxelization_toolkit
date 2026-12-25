@@ -45,6 +45,14 @@ voxel_operation_map::map_t& voxel_operation_map::map() {
 		m.insert(std::make_pair(std::string("collapse"), &instantiate<op_collapse<chunked_voxel_storage>>));
         m.insert(std::make_pair(std::string("project"), &instantiate<op_project>));
         m.insert(std::make_pair(std::string("filter"), &instantiate<op_filter>));
+        m.insert(std::make_pair(std::string("eigen_value"), &instantiate<op_normal_estimate<chunked_voxel_storage,true>>));
+        m.insert(std::make_pair(std::string("extract_scalar"), &instantiate<op_extract_scalar>));
+        m.insert(std::make_pair(std::string("elemwise_add"), &instantiate<op_elemwise<'+'>>));
+        m.insert(std::make_pair(std::string("elemwise_subtract"), &instantiate<op_elemwise<'-'>>));
+        m.insert(std::make_pair(std::string("elemwise_multiply"), &instantiate<op_elemwise<'*'>>));
+        m.insert(std::make_pair(std::string("elemwise_multiple"), &instantiate<op_elemwise<'*'>>));
+        m.insert(std::make_pair(std::string("elemwise_divide"), &instantiate<op_elemwise<'/'>>));
+
         m.insert(std::make_pair(std::string("filter_normal"), &instantiate<op_filter_normal>));
 		m.insert(std::make_pair(std::string("collapse_count"), &instantiate<op_collapse_count<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("print_components"), &instantiate<op_print_components<chunked_voxel_storage>>));

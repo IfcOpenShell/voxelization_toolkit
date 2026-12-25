@@ -580,13 +580,57 @@ with_vertex_normals|n|integer
 
 ### normal_estimate()
 
-Perform PCA normal estimatation on the voxel grid in `input`. `max_depth` specifies the topological connection threshold of the neighbours to incorporate in the PCA.
+Estimate packed normals and curvature using local PCA. `max_depth` is a
+nonnegative radius in voxel units. `neighbourhood="topological"` (default)
+uses connected 26-neighbour paths with costs 1, sqrt(2), sqrt(3).
+`neighbourhood="window"` uses the inclusive axis-aligned cube of side
+`2 * max_depth + 1`, including occupied samples across gaps. Both modes clip
+to the input grid and support `THREADS`.
 
 name|required|type
 ---|---|---
 input|Y|voxels
 max_depth|Y|integer
+neighbourhood|n|string
 
+
+### eigen_value(), extract_scalar(), elemwise arithmetic
+
+`eigen_value(input, max_depth, neighbourhood="topological")` shares the PCA
+kernel and neighbourhood options of `normal_estimate`. It returns `eigenvalues`
+records containing three float32 population covariance eigenvalues in ascending
+order: `eigenvalue_0 <= eigenvalue_1 <= eigenvalue_2`. Values are in squared
+world units, using voxel-center samples. Isolated points have three zeros.
+
+`extract_scalar(input, field)` returns a `float32` grid with the same occupied
+support. Fields are `curvature`, `nx`/`normal_x`, `ny`/`normal_y`, `nz`/`normal_z`
+for normal records; `eigenvalue_0`, `eigenvalue_1`, `eigenvalue_2` for eigenvalue
+records; and `value` for scalar grids. Packed normal fields are decoded.
+`filter` accepts these same fields and preserves the original record type.
+
+`elemwise_add(a, b)`, `elemwise_subtract(a, b)`, `elemwise_multiply(a, b)`
+(alias `elemwise_multiple`) and `elemwise_divide(a, b)` accept scalar grids
+and return float32 values on their common occupied support. Origins, voxel sizes,
+and extents must match. Division by zero and nonfinite/overflow results are
+omitted. Valid zero results remain occupied. `intersect(records, scalar_mask)`
+and `subtract(records, scalar_mask)` can apply the resulting selection to the
+original record grid while retaining its values.
+
+For ascending eigenvalues, planarity is `(lambda1 - lambda0) / lambda2`,
+linearity is `(lambda2 - lambda1) / lambda2`, scattering is `lambda0 / lambda2`,
+and curvature is `lambda0 / (lambda0 + lambda1 + lambda2)`. A zero denominator
+marks an undefined ratio rather than a surface. The STO example in
+[examples/mayavi/sto_pipeline.voxec](examples/mayavi/sto_pipeline.voxec) exposes
+each scalar stage for experimentation.
+
+The `float32` descriptor occupies 32 bits and differs from `uint32` by type
+identity. The `eigenvalues` descriptor occupies 96 bits. Their native storage
+uses all-positive-zero bytes for empty cells and negative zero in component 0
+for occupied all-zero records. Bulk buffers preserve that sign bit; test
+`value != 0 || signbit(value)` for float occupancy (any component for triples).
+In C++, use `float_record<N>::occupied({...})` when writing values, or
+`voxel_scalars::write` for a float32 grid. Grid `Get(position)` reports occupancy.
+Python and WASM domain buffers decode to float32 arrays (one or three channels).
 
 ### offset()
 
@@ -816,7 +860,7 @@ are little-endian Float32 vertices/UInt32 indices by default; override with
 `vertex_type`/`index_type` (including `index_type="uint8"` for byte indices).
 
 Options include `VOXELSIZE`, `CHUNKSIZE`, `method` (`surface`/`volume`), and `type`
-(`bit`, `uint8`, `uint32`, `normal_curvature`). Indexed input defaults to `two_pass` CPU,
+(`bit`, `uint8`, `uint32`, `float32`, `eigenvalues`, `normal_curvature`). Indexed input defaults to `two_pass` CPU,
 also accepts `execution_mode="single_pass"`, and requires no geometry SDK.
 Optional `grid` fixes origin, bounds and chunk layout (sizes must match); geometry
 outside it is clipped. Otherwise nonnegative `padding` expands bounds in voxels.
@@ -872,7 +916,7 @@ toolkit.run('shift', [grid], {dxf: 1, dyf: 0, dzf: 0});
 
 ## Voxel value types
 
-`MAX_VOXEL_VALUE_SIZE` defaults to 8 bytes, the largest currently supported
+`MAX_VOXEL_VALUE_SIZE` defaults to 16 bytes, sufficient for every supported
 record. It can be increased at build time. `voxel_value_buffer` is shorthand for
 `std::array<uint8_t, MAX_VOXEL_VALUE_SIZE>`; grid and chunk `Get(position, buffer)`
 and `Set(position, buffer)` overloads copy values without type-specific casts.
@@ -912,7 +956,8 @@ same grid, merging overlapping projected voxels.
 `filter(input, equal=None, less=None, more=None, field='value')` retains occupied
 voxels and their original values. Supply at least one comparison; multiple
 comparisons must all match. `less` and `more` are strict. Scalar grids use
-`field='value'`; normal/curvature grids require `nx`, `ny`, `nz` or `curvature`.
+`field='value'`; normal/curvature grids accept `nx`, `ny`, `nz` or `curvature`, and eigenvalue grids
+accept `eigenvalue_0`, `eigenvalue_1`, or `eigenvalue_2`.
 Normal fields use decoded values (packed integers divided by 32766).
 
 The commands are also available through `toolkit.run('project', [grid],

@@ -8,7 +8,7 @@
 #include <stdexcept>
 
 #ifndef MAX_VOXEL_VALUE_SIZE
-#define MAX_VOXEL_VALUE_SIZE 8
+#define MAX_VOXEL_VALUE_SIZE 16
 #endif
 
 using voxel_value_buffer = std::array<uint8_t, MAX_VOXEL_VALUE_SIZE>;

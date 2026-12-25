@@ -17,6 +17,7 @@
 
 namespace voxel_normals {
 using packed_normal = normal_and_curvature<int16_t>;
+enum class neighbourhood { topological, window };
 
 // Seed-relative integer coordinates keep moments well conditioned even when
 // the grid is far from the origin. No Nx3 Eigen matrices are needed.
@@ -30,24 +31,51 @@ struct moments {
         sum += p;
         second.selfadjointView<Eigen::Lower>().rankUpdate(p);
     }
-    packed_normal normal() const {
-        packed_normal result{};
-        // Retain a nonzero, high-curvature record for isolated/undefined points.
-        result.nxyz_curv = {0,0,0,32766};
-        if (count < 2) return result;
-        Eigen::Matrix3d covariance = second.selfadjointView<Eigen::Lower>();
-        covariance -= sum * sum.transpose() / double(count);
-        const double trace = covariance.trace();
-        if (!(trace > 0) || !std::isfinite(trace)) return result;
-        Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> eig(covariance);
-        if (eig.info() != Eigen::Success) return result;
-        const auto n = eig.eigenvectors().col(0).normalized();
-        const double curvature = std::clamp(eig.eigenvalues()[0] / trace, 0., 1.);
-        const auto pack = [](double value) { return int16_t(std::clamp(value,0.,1.)*32766); };
-        result.nxyz_curv = {int16_t(n.x()*32766),int16_t(n.y()*32766),int16_t(n.z()*32766),pack(curvature)};
+    template<bool Eigenvalues> auto evaluate(double spacing=1.) const {
+        using value_type=std::conditional_t<Eigenvalues,eigenvalues_t::storage_type,packed_normal>;
+        value_type result{};
+        if constexpr(Eigenvalues) result=value_type::occupied({0,0,0});
+        else result.nxyz_curv={0,0,0,32766};
+        if(count<2) return result;
+        Eigen::Matrix3d covariance=second.selfadjointView<Eigen::Lower>();
+        covariance-=sum*sum.transpose()/double(count);
+        const double trace=covariance.trace();
+        if(!(trace>0) || !std::isfinite(trace)) return result;
+        Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> eig(covariance,
+            Eigenvalues?Eigen::EigenvaluesOnly:Eigen::ComputeEigenvectors);
+        if(eig.info()!=Eigen::Success) return result;
+        if constexpr(Eigenvalues) {
+            for(int i=0;i<3;++i) result.components[i]=float(std::max(0.,eig.eigenvalues()[i])*spacing*spacing/double(count));
+            // Clamp roundoff negatives but retain all-zero samples as occupied.
+            result=value_type::occupied(result.components);
+        } else {
+            const auto n=eig.eigenvectors().col(0).normalized();
+            const double curvature=std::clamp(eig.eigenvalues()[0]/trace,0.,1.);
+            result.nxyz_curv={int16_t(n.x()*32766),int16_t(n.y()*32766),int16_t(n.z()*32766),int16_t(curvature*32766)};
+        }
         return result;
     }
+    packed_normal normal() const { return evaluate<false>(); }
+    eigenvalues_t::storage_type eigenvalues(double spacing) const { return evaluate<true>(spacing); }
+
 };
+
+// Axis-aligned cube: includes occupied samples across gaps and disconnected
+// components. Radius is measured in voxels, including the seed and both ends.
+inline moments window_moments(chunked_voxel_storage* grid,const vec_n<3,size_t>& seed,int radius) {
+    moments result;
+    const auto extents=grid->extents();
+    auto lo=seed,hi=seed;
+    for(size_t a=0;a<3;++a) {
+        lo.get(a)=seed.get(a)>size_t(radius)?seed.get(a)-radius:0;
+        hi.get(a)=seed.get(a)+std::min(size_t(radius),extents.get(a)-1-seed.get(a));
+    }
+    BEGIN_LOOP_I2(lo,hi)
+        if(grid->Get(ijk)) result.add(double(ijk.get(0))-double(seed.get(0)),
+            double(ijk.get(1))-double(seed.get(1)),double(ijk.get(2))-double(seed.get(2)));
+    END_LOOP;
+    return result;
+}
 
 inline moments visitor_moments(chunked_voxel_storage* grid, const vec_n<3,size_t>& seed, int depth) {
     moments result;
@@ -119,15 +147,22 @@ public:
     }
 };
 
-inline std::unique_ptr<chunked_voxel_storage> estimate(chunked_voxel_storage* grid,int depth,int threads=1) {
+template<bool Eigenvalues=false>
+inline std::unique_ptr<chunked_voxel_storage> estimate(chunked_voxel_storage* grid,int depth,int threads=1,
+        neighbourhood mode=neighbourhood::topological) {
     if(depth < 0) throw std::invalid_argument("Normal estimation depth must be nonnegative");
     if(threads < 1) throw std::invalid_argument("Normal estimation threads must be positive");
-    normal_and_curvature_t format;
+    using format_type=std::conditional_t<Eigenvalues,eigenvalues_t,normal_and_curvature_t>;
+    using value_type=typename format_type::storage_type;
+    format_type format;
     std::unique_ptr<chunked_voxel_storage> result(grid->empty_copy_as(&format));
     auto compute = [&](const vec_n<3,size_t>& seed,local_neighbourhood& scratch) {
-        return (depth<=16 ? scratch.gather(grid,seed) : visitor_moments(grid,seed,depth)).normal();
+        const auto samples=mode==neighbourhood::window ? window_moments(grid,seed,depth) :
+            (depth<=16 ? scratch.gather(grid,seed) : visitor_moments(grid,seed,depth));
+        if constexpr(Eigenvalues) return samples.eigenvalues(grid->voxel_size());
+        else return samples.normal();
     };
-    voxel_progress::reporter progress("normals",grid->count());
+    voxel_progress::reporter progress(Eigenvalues ? "eigenvalues" : "normals",grid->count());
     if(threads==1) {
         size_t completed=0;
         local_neighbourhood scratch(std::min(depth,16));
@@ -138,7 +173,7 @@ inline std::unique_ptr<chunked_voxel_storage> estimate(chunked_voxel_storage* gr
         std::vector<vec_n<3,size_t>> seeds;
         seeds.reserve(grid->count());
         for(const auto seed:*grid) seeds.push_back(seed);
-        std::vector<packed_normal> values(seeds.size());
+        std::vector<value_type> values(seeds.size());
         const size_t workers=std::min(size_t(threads),seeds.size());
         std::vector<std::thread> pool;
         std::atomic<size_t> completed{0};

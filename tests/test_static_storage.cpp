@@ -34,8 +34,16 @@ TEST(StaticStorage, DescriptorIdentityIsIndependentOfWidth) {
     EXPECT_TRUE(b.has_value_type(normals));
     EXPECT_FALSE(b.has_value_type(scalar));
     EXPECT_THROW(a.boolean_union_inplace(&b),std::runtime_error);
-    EXPECT_THROW(a.boolean_subtraction_inplace(&b),std::runtime_error);
-    EXPECT_THROW(a.boolean_intersection_inplace(&b),std::runtime_error);
+    // Mixed-type intersection/subtraction now use occupancy as a mask. They
+    // must preserve scalar values without reinterpreting same-width normals.
+    const auto p=make_vec<size_t>(1,2,3),q=make_vec<size_t>(2,2,3);
+    uint64_t magic=0x123456789abcdef0ULL;
+    normal_and_curvature<int16_t> normal(32766,0,0,0);
+    a.Set(p,&magic);a.Set(q,&magic);b.Set(p,&normal);
+    a.boolean_intersection_inplace(&b);
+    uint64_t actual=0;a.Get(p,&actual);EXPECT_EQ(actual,magic);
+    EXPECT_EQ(a.count(),1);EXPECT_FALSE(a.Get(q));
+    a.boolean_subtraction_inplace(&b);EXPECT_EQ(a.count(),0);
     chunked_voxel_storage grid(0,0,0,1,8,8,8,4,sliced);
     EXPECT_TRUE(grid.has_value_type(normals));
     EXPECT_FALSE(grid.has_value_type(scalar));
@@ -134,7 +142,7 @@ TEST(StaticStorage, SetCommandAllocatesAroundTheSeed) {
 
 TEST(StaticStorage, FormatsAndCommandResults) {
     for (auto format : {voxel_desc_t(bit_t{}), voxel_desc_t(voxel_uint8_t{}),
-                        voxel_desc_t(voxel_uint32_t{}), voxel_desc_t(normal_and_curvature_t{})}) {
+                        voxel_desc_t(voxel_uint32_t{}), voxel_desc_t(normal_and_curvature_t{}),voxel_desc_t(voxel_float32_t{}),voxel_desc_t(eigenvalues_t{})}) {
         chunked_voxel_storage storage(0, 0, 0, 1, 8, 8, 8, 4, format);
         storage.Set(make_vec<size_t>(1, 2, 3));
         scope_map scope;

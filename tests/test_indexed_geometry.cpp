@@ -44,7 +44,7 @@ TEST(IndexedGeometry, TypedFormatsVolumeAndRegistry) {
     const std::vector<double> doubles(vertices.begin(),vertices.end());
     const std::vector<uint16_t> shorts(indices.begin(),indices.end());
     const auto v=buffer(doubles,buffer_scalar::float64), i=buffer(shorts,buffer_scalar::uint16);
-    for(const auto& type: {"bit","uint8","uint32","normal_curvature"}) {
+    for(const auto& type: {"bit","uint8","uint32","normal_curvature","float32","eigenvalues"}) {
         scope_map scope;
         scope["vertices"]=v; scope["indices"]=i;
         scope["VOXELSIZE"]=.25; scope["CHUNKSIZE"]=4;
@@ -52,7 +52,7 @@ TEST(IndexedGeometry, TypedFormatsVolumeAndRegistry) {
         std::unique_ptr<voxel_operation_entry> command(voxel_operation_map::create("voxelize_indexed"));
         std::unique_ptr<chunked_voxel_storage> result(boost::get<chunked_voxel_storage*>(command->invoke(scope)));
         EXPECT_EQ(result->count(),98);
-        EXPECT_EQ(result->value_bits(),std::string(type)=="bit"?1:std::string(type)=="uint8"?8:std::string(type)=="uint32"?32:64);
+        EXPECT_EQ(result->value_bits(),std::string(type)=="bit"?1:std::string(type)=="uint8"?8:(std::string(type)=="uint32" || std::string(type)=="float32")?32:std::string(type)=="eigenvalues"?96:64);
     }
     indexed_voxelization_options options; options.voxel_size=.25; options.chunk_size=4; options.padding=4; options.method="volume";
     auto result=voxelize_indexed_geometry(v,i,options);
@@ -61,7 +61,7 @@ TEST(IndexedGeometry, TypedFormatsVolumeAndRegistry) {
 TEST(IndexedGeometry, CallerRangesControlIndependentVolumeFills) {
     const auto v=buffer(vertices),i=buffer(indices);
     const auto faces=buffer(std::vector<uint32_t>{0,2,2,2,4,2,6,2,8,2,10,2},buffer_scalar::uint32);
-    for(const auto& mode:{"single_pass","two_pass"}) for(const auto& type:{"bit","uint8","uint32","normal_curvature"}) {
+    for(const auto& mode:{"single_pass","two_pass"}) for(const auto& type:{"bit","uint8","uint32","normal_curvature","float32","eigenvalues"}) {
         indexed_voxelization_options o; o.voxel_size=.25;o.chunk_size=4;o.padding=4;
         o.execution=select_voxelizer(mode);o.type=type;o.method="volume";
         EXPECT_EQ(voxelize_indexed_geometry(v,i,o)->count(),125);

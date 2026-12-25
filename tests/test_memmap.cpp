@@ -150,7 +150,7 @@ TEST(MappedArena, AllFormatsAndBothExecutors) {
     temporary_directory dir;
     set_storage_dir(dir.path.string(),4096);
     const std::vector<std::array<std::array<double, 3>, 3>> triangles{{{{1.2, 1.3, 1.4}, {14.2, 1.3, 1.4}, {1.2, 14.3, 10.4}}}};
-    for(auto format: {voxel_desc_t(bit_t{}),voxel_desc_t(voxel_uint8_t{}),voxel_desc_t(voxel_uint32_t{}),voxel_desc_t(normal_and_curvature_t{})}) {
+    for(auto format: {voxel_desc_t(bit_t{}),voxel_desc_t(voxel_uint8_t{}),voxel_desc_t(voxel_uint32_t{}),voxel_desc_t(normal_and_curvature_t{}),voxel_desc_t(voxel_float32_t{}),voxel_desc_t(eigenvalues_t{})}) {
         chunked_voxel_storage single(0,0,0,1,16,16,16,4,format), two(0,0,0,1,16,16,16,4,format);
         rasterize_single_pass(triangles,single);
         voxelizer_options options; options.execution_mode=voxelizer_execution_mode::two_pass;

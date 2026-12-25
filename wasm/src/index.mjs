@@ -24,6 +24,8 @@ class WasmValue {
 function domainFormat(type) {
   if (type.name === 'bit' || type.name === 'uint8') return { ArrayType: Uint8Array, components: 1 };
   if (type.name === 'uint32') return { ArrayType: Uint32Array, components: 1 };
+  if (type.name === 'float32') return { ArrayType: Float32Array, components: 1 };
+  if (type.name === 'eigenvalues') return { ArrayType: Float32Array, components: 3 };
   if (type.name === 'normal_curvature') return { ArrayType: Float32Array, components: 4 };
   throw new TypeError('Unsupported domain value format');
 }

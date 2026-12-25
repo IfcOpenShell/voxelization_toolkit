@@ -131,6 +131,12 @@ std::string configured_storage_dir() { return ::get_storage_dir(); }
 			uint32_t v;
 			$self->Get(ijk, &v);
 			return PyLong_FromLong(v);
+        } else if ($self->has_value_type(voxel_float32_t{})) {
+            float v=0; $self->Get(ijk,&v); return PyFloat_FromDouble(v);
+        } else if ($self->has_value_type(eigenvalues_t{})) {
+            eigenvalues_t::storage_type v; $self->Get(ijk,&v);
+            if(!v) return SWIG_Py_Void();
+            return Py_BuildValue("(fff)",v.components[0],v.components[1],v.components[2]);
 		} else if ($self->has_value_type(normal_and_curvature_t{})) {
 			normal_and_curvature_t::storage_type v;
 			$self->Get(ijk, &v);
@@ -161,7 +167,8 @@ std::string configured_storage_dir() { return ::get_storage_dir(); }
         if (!(lo >= 0).all() || !(hi >= lo).all() || !(hi.as<size_t>() <= $self->extents()).all())
             throw std::runtime_error("Invalid local domain box");
         const size_t width=$self->has_value_type(bit_t{}) || $self->has_value_type(voxel_uint8_t{}) ? 1 :
-            $self->has_value_type(voxel_uint32_t{}) ? 4 : $self->has_value_type(normal_and_curvature_t{}) ? 16 : 0;
+            $self->has_value_type(voxel_uint32_t{}) || $self->has_value_type(voxel_float32_t{}) ? 4 :
+            $self->has_value_type(eigenvalues_t{}) ? 12 : $self->has_value_type(normal_and_curvature_t{}) ? 16 : 0;
         if (!width) throw std::runtime_error("Unsupported domain value format");
         size_t bytes=width;
         for (size_t axis=0;axis<3;++axis) {
@@ -178,6 +185,8 @@ std::string configured_storage_dir() { return ::get_storage_dir(); }
             if ($self->has_value_type(bit_t{})) { *dest++=$self->Get(ijk) ? 1 : 0; }
             else if ($self->has_value_type(voxel_uint8_t{})) { uint8_t v=0; $self->Get(ijk,&v); memcpy(dest+offset,&v,1); offset+=1; }
             else if ($self->has_value_type(voxel_uint32_t{})) { uint32_t v=0; $self->Get(ijk,&v); memcpy(dest+offset,&v,4); offset+=4; }
+            else if ($self->has_value_type(voxel_float32_t{})) { float v=0; $self->Get(ijk,&v); memcpy(dest+offset,&v,4); offset+=4; }
+            else if ($self->has_value_type(eigenvalues_t{})) { eigenvalues_t::storage_type v; $self->Get(ijk,&v); memcpy(dest+offset,v.components.data(),12); offset+=12; }
             else {
                 normal_and_curvature_t::storage_type v;
                 $self->Get(ijk,&v); auto f=v.convert<float>();

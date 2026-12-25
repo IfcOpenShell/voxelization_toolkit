@@ -317,6 +317,7 @@ namespace {
 				{"bounds", voxels->bounds()[0].format() + " - " + voxels->bounds()[1].format()},
 				{"world", left_world.format() + " - " + right_world.format()},
 				{"bits", (long)voxels->value_bits()},
+                {"type", std::string(voxels->value_type().name())},
 				{"chunk_size", (long) csize}
 			};
 
@@ -2026,6 +2027,56 @@ public:
     }
 };
 
+#include "scalar_fields.h"
+
+class op_extract_scalar : public voxel_operation {
+public:
+    const std::vector<argument_spec>& arg_names() const {
+        static const std::vector<argument_spec> names{{true,"input","voxels"},{true,"field","string"}};
+        return names;
+    }
+    symbol_value invoke(const scope_map& scope) const {
+        auto* input=scope.get_value<chunked_voxel_storage*>("input");
+        const auto field=voxel_scalars::field_index(input->value_type(),scope.get_value<std::string>("field"));
+        voxel_float32_t format;
+        std::unique_ptr<chunked_voxel_storage> output(input->empty_copy_as(&format));
+        for(const auto& p:*input) voxel_scalars::write(output.get(),p,voxel_scalars::read(input,p,field));
+        return output.release();
+    }
+};
+
+template<char Operation> class op_elemwise : public voxel_operation {
+public:
+    const std::vector<argument_spec>& arg_names() const {
+        static const std::vector<argument_spec> names{{true,"a","voxels"},{true,"b","voxels"}};
+        return names;
+    }
+    symbol_value invoke(const scope_map& scope) const {
+        auto* a=scope.get_value<chunked_voxel_storage*>("a");
+        auto* b=scope.get_value<chunked_voxel_storage*>("b");
+        voxel_scalars::field_index(a->value_type(),"value");
+        voxel_scalars::field_index(b->value_type(),"value");
+        if(a->voxel_size()!=b->voxel_size() || !(a->origin()==b->origin()).all() ||
+                !(a->extents()==b->extents()).all())
+            throw std::invalid_argument("Elementwise grids must have identical origins, extents and voxel sizes");
+        voxel_float32_t format;
+        std::unique_ptr<chunked_voxel_storage> output(a->empty_copy_as(&format));
+        // Operate on common support. Undefined divisions and nonfinite/overflow
+        // results are omitted; finite zero results remain occupied.
+        for(const auto& p:*a) {
+            if(!b->Get(p)) continue;
+            const double x=voxel_scalars::read(a,p),y=voxel_scalars::read(b,p);
+            double value;
+            if constexpr(Operation=='+') value=x+y;
+            if constexpr(Operation=='-') value=x-y;
+            if constexpr(Operation=='*') value=x*y;
+            if constexpr(Operation=='/') { if(y==0) continue; value=x/y; }
+            if(std::isfinite(value) && std::isfinite(float(value))) voxel_scalars::write(output.get(),p,value);
+        }
+        return output.release();
+    }
+};
+
 class op_filter : public voxel_operation {
 public:
     const std::vector<argument_spec>& arg_names() const {
@@ -2037,13 +2088,7 @@ public:
     symbol_value invoke(const scope_map& scope) const {
         auto* input=scope.get_value<chunked_voxel_storage*>("input");
         const auto field=scope.get_value_or<std::string>("field","value");
-        const std::vector<std::string> fields{"nx","ny","nz","curvature"};
-        const auto found=std::find(fields.begin(),fields.end(),field);
-        const bool normal=input->has_value_type(normal_and_curvature_t{});
-        if(normal ? found==fields.end() : field!="value")
-            throw std::invalid_argument("filter field must be value for scalar grids or nx, ny, nz, curvature for normal grids");
-        if(!normal && !input->has_value_type(bit_t{}) && !input->has_value_type(voxel_uint8_t{}) && !input->has_value_type(voxel_uint32_t{}))
-            throw std::invalid_argument("Unsupported filter voxel type");
+        const auto index=voxel_scalars::field_index(input->value_type(),field);
         boost::optional<double> equal,less,more;
         auto threshold=[&](const char* name,boost::optional<double>& result) {
             if(!scope.has(name)) return;
@@ -2055,21 +2100,10 @@ public:
         if(!equal && !less && !more) throw std::invalid_argument("filter requires equal, less or more");
         std::unique_ptr<chunked_voxel_storage> output(input->empty_copy());
         for(const auto& position:*input) {
-            normal_and_curvature_t::storage_type packed;
-            uint32_t scalar=0;
-            double value;
-            if(normal) {
-                input->Get(position,&packed);
-                value=packed.convert<double>().nxyz_curv[std::distance(fields.begin(),found)];
-            } else if(input->has_value_type(bit_t{})) value=1;
-            else if(input->has_value_type(voxel_uint8_t{})) {
-                uint8_t byte=0; input->Get(position,&byte); scalar=byte; value=scalar;
-            } else { input->Get(position,&scalar); value=scalar; }
-            if((equal && value!=*equal) || (less && value>=*less) || (more && value<=*more)) continue;
-            if(normal) output->Set(position,&packed);
-            else if(input->has_value_type(bit_t{})) output->Set(position);
-            else if(input->has_value_type(voxel_uint8_t{})) { uint8_t byte=static_cast<uint8_t>(scalar); output->Set(position,&byte); }
-            else output->Set(position,&scalar);
+            const double value=voxel_scalars::read(input,position,index);
+            if(!std::isfinite(value) || (equal && value!=*equal) || (less && value>=*less) || (more && value<=*more)) continue;
+            voxel_value_buffer buffer{};
+            input->Get(position,buffer.data()); output->Set(position,buffer.data());
         }
         return output.release();
     }
@@ -2906,16 +2940,21 @@ public:
 	}
 };
 
-template <typename Storage = chunked_voxel_storage>
+template <typename Storage = chunked_voxel_storage, bool Eigenvalues=false>
 class op_normal_estimate : public voxel_operation {
 public:
     const std::vector<argument_spec>& arg_names() const {
-        static std::vector<argument_spec> names = {{true, "input", "voxels"}, {true, "max_depth", "integer"}};
+        static std::vector<argument_spec> names = {{true, "input", "voxels"}, {true, "max_depth", "integer"},
+            {false,"neighbourhood","string"}};
         return names;
     }
     symbol_value invoke(const scope_map& scope) const {
-        return voxel_normals::estimate(scope.get_value<Storage*>("input"),
-            scope.get_value<int>("max_depth"), std::max(1, scope.get_value_or<int>("THREADS", 1))).release();
+        const auto mode=scope.get_value_or<std::string>("neighbourhood","topological");
+        if(mode!="topological" && mode!="window")
+            throw std::invalid_argument("neighbourhood must be topological or window");
+        return voxel_normals::estimate<Eigenvalues>(scope.get_value<Storage*>("input"),
+            scope.get_value<int>("max_depth"), std::max(1, scope.get_value_or<int>("THREADS", 1)),
+            mode=="window"?voxel_normals::neighbourhood::window:voxel_normals::neighbourhood::topological).release();
     }
 };
 

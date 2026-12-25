@@ -99,7 +99,8 @@ private:
     void initialize_chunks() {
         if (!chunk_size_ || d_ <= 0) throw std::invalid_argument("Invalid voxel or chunk size");
         if (!has_value_type(bit_t{}) && !has_value_type(voxel_uint8_t{}) &&
-            !has_value_type(voxel_uint32_t{}) && !has_value_type(normal_and_curvature_t{}))
+            !has_value_type(voxel_uint32_t{}) && !has_value_type(normal_and_curvature_t{}) &&
+            !has_value_type(voxel_float32_t{}) && !has_value_type(eigenvalues_t{}))
             throw std::invalid_argument("Unsupported voxel format");
         if (total_nchunks_ > owned_chunks_.max_size()) throw std::length_error("Chunk directory too large");
         owned_chunks_.resize(total_nchunks_, nullptr);
@@ -590,6 +591,8 @@ public:
             else if (has_value_type(voxel_uint8_t{})) { c = new continuous_voxel_storage<voxel_uint8_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); }
             else if (has_value_type(voxel_uint32_t{})) { c = new continuous_voxel_storage<voxel_uint32_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); }
             else if (has_value_type(normal_and_curvature_t{})) { c = new continuous_voxel_storage<normal_and_curvature_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); }
+            else if (has_value_type(eigenvalues_t{})) { c = new continuous_voxel_storage<eigenvalues_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); }
+            else if (has_value_type(voxel_float32_t{})) { c = new continuous_voxel_storage<voxel_float32_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_); }
             else { throw std::runtime_error("Unsupported voxel format"); }
         }
         return c;
@@ -607,6 +610,8 @@ public:
         else if (has_value_type(voxel_uint8_t{})) { static_cast<continuous_voxel_storage<voxel_uint8_t>*>(c)->merge_occupancy(mask); }
         else if (has_value_type(voxel_uint32_t{})) { static_cast<continuous_voxel_storage<voxel_uint32_t>*>(c)->merge_occupancy(mask); }
         else if (has_value_type(normal_and_curvature_t{})) { static_cast<continuous_voxel_storage<normal_and_curvature_t>*>(c)->merge_occupancy(mask); }
+        else if (has_value_type(eigenvalues_t{})) { static_cast<continuous_voxel_storage<eigenvalues_t>*>(c)->merge_occupancy(mask); }
+        else if (has_value_type(voxel_float32_t{})) { static_cast<continuous_voxel_storage<voxel_float32_t>*>(c)->merge_occupancy(mask); }
         else { throw std::runtime_error("Unsupported voxel format"); }
     }
 
@@ -760,6 +765,8 @@ public:
         else if (has_value_type(voxel_uint8_t{})) { set_chunk(c, new constant_voxel_storage<voxel_uint8_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); }
         else if (has_value_type(voxel_uint32_t{})) { set_chunk(c, new constant_voxel_storage<voxel_uint32_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); }
         else if (has_value_type(normal_and_curvature_t{})) { set_chunk(c, new constant_voxel_storage<normal_and_curvature_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); }
+        else if (has_value_type(eigenvalues_t{})) { set_chunk(c, new constant_voxel_storage<eigenvalues_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); }
+        else if (has_value_type(voxel_float32_t{})) { set_chunk(c, new constant_voxel_storage<voxel_float32_t>(O.get(0), O.get(1), O.get(2), d_, chunk_size_, chunk_size_, chunk_size_, value)); }
         else { throw std::runtime_error("Unsupported voxel format"); }
     }
 
@@ -783,6 +790,8 @@ public:
         else if (has_value_type(voxel_uint8_t{})) { return create_plane<voxel_uint8_t>(c, axis, offset); }
         else if (has_value_type(voxel_uint32_t{})) { return create_plane<voxel_uint32_t>(c, axis, offset); }
         else if (has_value_type(normal_and_curvature_t{})) { return create_plane<normal_and_curvature_t>(c, axis, offset); }
+        else if (has_value_type(eigenvalues_t{})) { return create_plane<eigenvalues_t>(c, axis, offset); }
+        else if (has_value_type(voxel_float32_t{})) { return create_plane<voxel_float32_t>(c, axis, offset); }
         else { throw std::runtime_error("Unsupported voxel format"); }
     }
 

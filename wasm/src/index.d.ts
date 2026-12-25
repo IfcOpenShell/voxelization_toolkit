@@ -46,7 +46,7 @@ export class VoxelGrid {
 }
 export interface IndexedOptions {
   VOXELSIZE?: number; CHUNKSIZE?: number;
-  type?: 'bit' | 'uint8' | 'uint32' | 'normal_curvature';
+  type?: 'bit' | 'uint8' | 'uint32' | 'float32' | 'eigenvalues' | 'normal_curvature';
   method?: 'surface' | 'volume'; vertex_type?: 'float32' | 'float64';
   index_type?: 'uint8' | 'uint16' | 'uint32' | 'int32';
   execution_mode?: 'single_pass' | 'two_pass'; backend?: 'cpu'; device?: 0; epsilon?: number;

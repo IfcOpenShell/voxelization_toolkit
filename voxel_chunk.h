@@ -8,6 +8,7 @@
 #include "voxel_descriptor.h"
 
 #include <set>
+#include <algorithm>
 #include <cmath>
 #include <array>
 #include <tuple>
@@ -143,6 +144,57 @@ struct normal_and_curvature {
 		return make_vec<T>(nxyz_curv[0], nxyz_curv[1], nxyz_curv[2]);
 	}
 };
+
+// All-positive-zero is empty. A negative zero in component 0 represents an
+// occupied all-zero record, preserving exact zero results without extra bytes.
+template<size_t N> struct float_record {
+    std::array<float,N> components{};
+    float_record() = default;
+    float_record(int value) { components.fill(float(value)); }
+    static float_record occupied(std::array<float,N> values) {
+        float_record result; result.components=values;
+        if(std::all_of(values.begin(),values.end(),[](float v){return v==0;}))
+            result.components[0]=-0.f;
+        return result;
+    }
+    explicit operator bool() const {
+        for(float v:components) if(v!=0 || std::signbit(v)) return true;
+        return false;
+    }
+    bool operator!() const { return !bool(*this); }
+    bool operator==(const float_record& other) const {
+        return std::memcmp(components.data(),other.components.data(),sizeof(components))==0;
+    }
+    bool operator!=(const float_record& other) const { return !(*this==other); }
+    float_record& operator&=(const float_record& other) {
+        if(!other) *this=float_record{};
+        return *this;
+    }
+    float_record& operator|=(const float_record& other) {
+        if(other) *this=other;
+        return *this;
+    }
+    float_record operator~() const { return float_record(bool(*this)?0:1); }
+};
+
+struct voxel_float32_t : voxel_desc_t {
+    using storage_type=float_record<1>;
+    using value_type_non_ref=storage_type;
+    using value_type=const storage_type&;
+    static constexpr size_t size_in_bits=32;
+    voxel_float32_t():voxel_desc_t(typeid(voxel_float32_t),"float32",size_in_bits) {}
+};
+
+struct eigenvalues_t : voxel_desc_t {
+    using storage_type=float_record<3>;
+    using value_type_non_ref=storage_type;
+    using value_type=const storage_type&;
+    static constexpr size_t size_in_bits=96;
+    eigenvalues_t():voxel_desc_t(typeid(eigenvalues_t),"eigenvalues",size_in_bits) {}
+};
+static_assert(sizeof(float_record<1>)==4 && sizeof(float_record<3>)==12);
+static_assert(MAX_VOXEL_VALUE_SIZE>=sizeof(eigenvalues_t::storage_type),
+    "MAX_VOXEL_VALUE_SIZE must fit eigenvalues");
 
 struct normal_and_curvature_t : public voxel_desc_t {
 	typedef const normal_and_curvature<int16_t>& value_type;
@@ -376,7 +428,7 @@ private:
 
 	void calculate_count_() {
 		count_ = 0;
-		if (T::size_in_bits >= 8U) {
+		if constexpr (T::size_in_bits >= 8U) {
 			BEGIN_LOOP(size_t(0), dimx_, 0U, dimy_, 0U, dimz_)
 				if (Get(ijk)) {
 					count_ += 1;
@@ -536,11 +588,10 @@ public:
 		const size_t& z = xyz.get<2>();
 
 		bool updated = false;
-		if (T::size_in_bits >= 8U) {
+		if constexpr (T::size_in_bits >= 8U) {
 			auto& is_set = data_[x + y * dimx_ + z * dimx_ * dimy_];
-			if (!is_set) {
-				count_ += 1;
-			}
+			if (!is_set && !!v) ++count_;
+            else if (!!is_set && !v) --count_;
 			if (is_set != v) {
 				is_set = v;
 				updated = true;
@@ -574,9 +625,9 @@ public:
 		const size_t& y = xyz.get<1>();
 		const size_t& z = xyz.get<2>();
 
-		if (T::size_in_bits >= 8U) {
+		if constexpr (T::size_in_bits >= 8U) {
 			return data_[x + y * dimx_ + z * dimx_ * dimy_];
-		} else if (T::size_in_bits < 8U)  {
+		} else if constexpr (T::size_in_bits < 8U)  {
 			size_t z8 = z / (8U / T::size_in_bits);
 			uint8_t r = z % (8U / T::size_in_bits);
 			// @todo why this integral_constant, isn't size_in_bits always < 8U
@@ -596,7 +647,7 @@ public:
 	voxel_chunk* inverted(void* location = nullptr) const {
 		continuous_voxel_storage* c = new continuous_voxel_storage(ox_, oy_, oz_, d_, dimx_, dimy_, dimz_, location);
 		for (size_t i = 0; i < size(); ++i) {
-			if (T::size_in_bits < 8U) {
+			if constexpr (T::size_in_bits < 8U) {
 				c->data_[i] = ~data_[i];
 			} else {
 				c->data_[i] = data_[i] ? 0 : 1;
@@ -616,7 +667,7 @@ public:
 		const continuous_voxel_storage<T>* other = (const continuous_voxel_storage<T>*) other_;
 		if (this->has_value_type(other_->value_type())) {
 			for (size_t i = 0; i < size(); ++i) {
-				if (T::size_in_bits < 8U) {
+				if constexpr (T::size_in_bits < 8U) {
 					data_[i] |= other->data_[i];
 				} else if (other->data_[i]) {
 					data_[i] = other->data_[i];
@@ -644,21 +695,19 @@ public:
 		const continuous_voxel_storage<T>* other = (const continuous_voxel_storage<T>*) other_;
 		if (this->has_value_type(other_->value_type())) {
 			for (size_t i = 0; i < size(); ++i) {
-				if (T::size_in_bits < 8U) {
+				if constexpr (T::size_in_bits < 8U) {
 					data_[i] &= ~other->data_[i];
 				} else if (other->data_[i]) {
 					data_[i] = 0;
 				}
 			}
-		} else if (this->has_value_type(voxel_uint32_t{}) && other_->has_value_type(bit_t{})) {
-			uint32_t zero = 0;
+		} else {
+			typename T::value_type_non_ref zero{};
 			BEGIN_LOOP(size_t(0), dimx_, 0U, dimy_, 0U, dimz_)
 				if (other_->Get(ijk)) {
 					Set(ijk, &zero);
 				}
 			END_LOOP;
-		} else {
-			throw std::runtime_error("Not implemented");
 		}
 		calculate_count_();
 		calculate_bounds_();
@@ -675,15 +724,13 @@ public:
 			for (size_t i = 0; i < size(); ++i) {
 				data_[i] &= other->data_[i];
 			}
-		} else if (this->has_value_type(voxel_uint32_t{}) && other_->has_value_type(bit_t{})) {
-			uint32_t zero = 0;
+		} else {
+			typename T::value_type_non_ref zero{};
 			BEGIN_LOOP(size_t(0), dimx_, 0U, dimy_, 0U, dimz_)
 				if (!other_->Get(ijk)) {
 					Set(ijk, &zero);
 				}
 			END_LOOP;
-		} else {
-			throw std::runtime_error("Not implemented");
 		}
 		calculate_count_();
 		calculate_bounds_();
@@ -702,7 +749,7 @@ public:
 		if ((dir != {0U, 0U, 1U}).all()) {
 			throw std::runtime_error("not implemented");
 		}
-		if (T::size_in_bits != 1) {
+		if constexpr (T::size_in_bits != 1) {
 			throw std::runtime_error("not implemented");
 		}
 		size_t z8 = pos.get<2>() / 8;

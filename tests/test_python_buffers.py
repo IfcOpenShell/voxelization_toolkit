@@ -13,6 +13,31 @@ VERTICES = [2.2,2.2,2.2, 3.2,2.2,2.2, 3.2,3.2,2.2, 2.2,3.2,2.2,
 INDICES = [0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7]
 
 class BufferVoxelization(unittest.TestCase):
+    def test_eigenvalues_and_float_arithmetic(self):
+        grid=voxec.chunked_voxel_storage(0.,0.,0.,.1,8,8,8,4)
+        grid.set(2,2,2,True)
+        grid.set(4,2,2,True)
+        eigen=voxec.run('eigen_value',grid,3,neighbourhood='window')
+        self.assertEqual(eigen.value_type().name(),'eigenvalues')
+        self.assertEqual(eigen.value_bits(),96)
+        self.assertAlmostEqual(eigen.get(2,2,2)[2],.01,places=7)
+        scalar=voxec.run('extract_scalar',eigen,field='eigenvalue_2')
+        self.assertEqual(scalar.value_type().name(),'float32')
+        self.assertEqual(scalar.value_bits(),32)
+        self.assertAlmostEqual(scalar.get(2,2,2),.01,places=7)
+        zero=voxec.run('elemwise_subtract',scalar,scalar)
+        self.assertEqual(voxec.run('count',zero),2)
+        self.assertEqual(zero.get(2,2,2),0)
+        self.assertEqual(voxec.run('count',voxec.run('filter',zero,equal=0)),2)
+        self.assertEqual(voxec.run('count',voxec.run('elemwise_divide',scalar,zero)),0)
+        self.assertEqual(voxec.run('count',voxec.run('elemwise_divide',zero,scalar)),2)
+        records=list(struct.iter_unpack('fff',eigen.get_domain_buffer()))
+        self.assertEqual(len(records),3)
+        self.assertAlmostEqual(records[0][2],.01,places=7)
+        zeros=list(struct.iter_unpack('f',zero.get_domain_buffer()))
+        self.assertEqual(len(zeros),3)
+        self.assertEqual([struct.pack('f',v[0]).hex() for v in zeros],['00000080','00000000','00000080'])
+
     @patch.object(voxec,'default_VOXELSIZE',.25)
     def test_explicit_length_aliases(self):
         source=self.mesh(array.array('f',VERTICES),array.array('I',INDICES))

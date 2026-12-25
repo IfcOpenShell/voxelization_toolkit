@@ -181,7 +181,7 @@ target_include_directories(libvoxel PUBLIC
 # component targets rather than inheriting whichever subset it last requested.
 target_link_libraries(libvoxel PUBLIC ${IFC_LIBRARIES} Boost::regex Boost::program_options Boost::iostreams Boost::system ${BCRYPT_LIBRARIES} ${OCC_LIBRARIES} ${LIB_RT} ${dl} ${CMAKE_THREAD_LIBS_INIT} ${WS2_LIBRARIES})
 
-set(LIBVOXEC_HEADER_FILES voxelfile.h voxec.h normal_estimation.h segmentation.h)
+set(LIBVOXEC_HEADER_FILES voxelfile.h voxec.h normal_estimation.h scalar_fields.h segmentation.h)
 set(LIBVOXEC_SOURCE_FILES voxec.cpp)
 add_library(libvoxec ${VOXEL_LIBRARY_KIND} ${LIBVOXEC_HEADER_FILES} ${LIBVOXEC_SOURCE_FILES})
 set_target_properties(libvoxec PROPERTIES OUTPUT_NAME voxel_commands WINDOWS_EXPORT_ALL_SYMBOLS ON)

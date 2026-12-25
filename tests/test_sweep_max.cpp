@@ -6,12 +6,14 @@
 TEST(VoxelValues, BufferRoundTripsAndMovesEverySupportedFormat) {
     static_assert(MAX_VOXEL_VALUE_SIZE>=sizeof(normal_and_curvature<int16_t>),"Buffer must fit normals");
     for(const auto format:{voxel_desc_t(bit_t{}),voxel_desc_t(voxel_uint8_t{}),
-                          voxel_desc_t(voxel_uint32_t{}),voxel_desc_t(normal_and_curvature_t{})}) {
+                          voxel_desc_t(voxel_uint32_t{}),voxel_desc_t(normal_and_curvature_t{}),voxel_desc_t(voxel_float32_t{}),voxel_desc_t(eigenvalues_t{})}) {
         chunked_voxel_storage input(0,0,0,1,16,16,16,4,format);
         voxel_value_buffer expected{};
         if(input.has_value_type(bit_t{})) { bool v=true;std::memcpy(expected.data(),&v,sizeof(v)); }
         else if(input.has_value_type(voxel_uint8_t{})) { uint8_t v=201;std::memcpy(expected.data(),&v,sizeof(v)); }
         else if(input.has_value_type(voxel_uint32_t{})) { uint32_t v=3;std::memcpy(expected.data(),&v,sizeof(v)); }
+        else if(input.has_value_type(voxel_float32_t{})) { auto v=float_record<1>::occupied({0});std::memcpy(expected.data(),&v,sizeof(v)); }
+        else if(input.has_value_type(eigenvalues_t{})) { auto v=float_record<3>::occupied({0,.25f,.5f});std::memcpy(expected.data(),&v,sizeof(v)); }
         else { normal_and_curvature<int16_t> v(-12345,23456,-30000,16383);std::memcpy(expected.data(),&v,sizeof(v)); }
         const auto seed=make_vec<size_t>(3,3,3);
         input.Set(seed,expected);
