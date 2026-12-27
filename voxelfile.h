@@ -73,9 +73,11 @@ template <typename It>
 struct voxelfile_parser : grammar<It, std::vector<statement_or_function_def>(), blank_type> {
 
 	voxelfile_parser() : grammar<It, std::vector<statement_or_function_def>(), blank_type>(start) {
+		// Keep newlines significant; comments are ignored wherever blanks are allowed.
+		ignored = blank | ('#' >> *(char_ - eol)) | ("/*" >> *(char_ - "*/") >> "*/");
 		iden = lexeme[(alpha >> *(alnum | char_('_')))];
 		statement = -hold[iden >> '='] >> function_call >> eol >> *eol;
-		quoted_string = char_('"') >> *(char_ - '"') >> char_('"');
+		quoted_string = lexeme[char_('"') >> *(char_ - '"') >> char_('"')];
 		// @todo only sequence of strings for now
 		sequence = '{' >> quoted_string % ',' >> '}';
 		value = strict_double | int_ | quoted_string | iden | sequence;
@@ -84,19 +86,21 @@ struct voxelfile_parser : grammar<It, std::vector<statement_or_function_def>(), 
 		function_call = iden >> '(' >> function_args >> ')';
 		argument_list = iden % ',';
 		function_def = "function" >> iden >> '(' >> argument_list >> ')' >> eol >> *eol >> *statement >> "return" >> -hold[iden] >> eol >> *eol;
-		start = *(statement | function_def);
+		start = skip(ignored.alias())[*eol >> *(statement | function_def) >> *eol >> eps];
 	}
 
+	typedef rule<It> skipper_type;
+	skipper_type ignored;
 	real_parser<double, strict_real_policies<double>> strict_double;
-	rule<It, function_arg_value_type(), blank_type> value;
-	rule<It, function_arg_type(), blank_type> function_arg;
-	rule<It, std::vector<std::string>(), blank_type> sequence;
-	rule<It, std::vector<function_arg_type>(), blank_type> function_args;
-	rule<It, function_call_type(), blank_type> function_call;
-	rule<It, statement_type(), blank_type> statement;
-	rule<It, std::string(), blank_type> iden, quoted_string;
-	rule<It, std::vector<std::string>(), blank_type> argument_list;
-	rule<It, function_def_type(), blank_type> function_def;
+	rule<It, function_arg_value_type(), skipper_type> value;
+	rule<It, function_arg_type(), skipper_type> function_arg;
+	rule<It, std::vector<std::string>(), skipper_type> sequence;
+	rule<It, std::vector<function_arg_type>(), skipper_type> function_args;
+	rule<It, function_call_type(), skipper_type> function_call;
+	rule<It, statement_type(), skipper_type> statement;
+	rule<It, std::string(), skipper_type> iden, quoted_string;
+	rule<It, std::vector<std::string>(), skipper_type> argument_list;
+	rule<It, function_def_type(), skipper_type> function_def;
 
 	typename voxelfile_parser::start_type start;
 };
