@@ -235,6 +235,37 @@ name|required|type
 ---|---|---
 input|Y|voxels
 
+Component commands (`count_components`, `print_components`, `describe_components`,
+`keep_components`, `component_foreach`, and `label_components`) accept one optional
+search range:
+
+name|required|type|meaning
+---|---|---|---
+cube_size|n|integer|Positive odd cube side length; 3 includes all 26 immediate neighbours
+manhattan_distance|n|integer|Non-negative maximum sum of absolute coordinate differences
+euclidean_distance|n|real|Finite non-negative maximum straight-line distance
+
+Distances are inclusive and measured between voxel centers in voxel units,
+independently of voxel size. The range options are mutually exclusive. With no
+range, connectivity uses the six face neighbours. Connections are transitive;
+gaps may be bridged without adding voxels. A range of zero (or `cube_size=1`)
+leaves each occupied voxel separate. Large windows scan more grid cells.
+For `component_foreach`, an explicit range selects spatial components even for
+uint32 input; without a range, its existing uint32 value grouping is preserved.
+
+### label_components()
+
+Return a uint32 grid with a distinct positive integer label for each connected
+component of occupied voxels, regardless of their input values. Empty cells
+remain zero. Labels start at 1 in traversal order; the input and grid geometry
+are preserved. Accepts `input` and the optional search ranges above.
+
+```text
+labels = label_components(input, cube_size=5)
+n = count_components(input, manhattan_distance=2)
+labels = label_components(input, euclidean_distance=2.5)
+```
+
 ### count_neighbours()
 
 Returns a new u32 grid with for every voxel the number of neighbours counted, with 6 or 26 for `connectivity`.

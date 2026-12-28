@@ -191,3 +191,19 @@ TEST(StaticStorage, RegionSharesReadsAndPreservesGrid) {
     left.reset();
     EXPECT_EQ(storage.count(), 2);
 }
+
+TEST(StaticStorage, ComponentSearchCommands) {
+    chunked_voxel_storage grid(0,0,0,1,8,8,8,4);
+    grid.Set(make_vec<size_t>(0,0,0));grid.Set(make_vec<size_t>(2,0,0));
+    scope_map scope;scope["input"]=&grid;scope["euclidean_distance"]=2.;
+    std::unique_ptr<voxel_operation_entry> count(voxel_operation_map::create("count_components"));
+    ASSERT_NE(count,nullptr);
+    EXPECT_EQ(get_value_<int>(count->invoke(scope)),1);
+    std::unique_ptr<voxel_operation_entry> label(voxel_operation_map::create("label_components"));
+    ASSERT_NE(label,nullptr);
+    std::unique_ptr<chunked_voxel_storage> labels(boost::get<chunked_voxel_storage*>(label->invoke(scope)));
+    EXPECT_EQ(labels->count(),2);
+    uint32_t value=0;labels->Get(make_vec<size_t>(2,0,0),&value);EXPECT_EQ(value,1);
+    scope["cube_size"]=3;
+    EXPECT_THROW(label->invoke(scope),std::invalid_argument);
+}

@@ -7,6 +7,9 @@
 #include <set>
 #include <queue>
 #include <deque>
+#include <memory>
+#include <cmath>
+#include <limits>
 
 struct DOF_XYZ {
 	static const bool use_chunks = true;
@@ -483,42 +486,112 @@ public:
 	}
 };
 
+// Distances are in voxel-index units. A cube has an odd side length.
+struct component_search {
+    boost::optional<int> cube_size;
+    boost::optional<int> manhattan_distance;
+    boost::optional<double> euclidean_distance;
+
+    void validate() const {
+        if (int(bool(cube_size)) + int(bool(manhattan_distance)) + int(bool(euclidean_distance)) > 1)
+            throw std::invalid_argument("Specify only one component search range");
+        if (cube_size && (*cube_size < 1 || *cube_size % 2 == 0))
+            throw std::invalid_argument("cube_size must be a positive odd integer");
+        if (manhattan_distance && *manhattan_distance < 0)
+            throw std::invalid_argument("manhattan_distance must be non-negative");
+        if (euclidean_distance && (!std::isfinite(*euclidean_distance) || *euclidean_distance < 0))
+            throw std::invalid_argument("euclidean_distance must be finite and non-negative");
+    }
+};
+
 namespace {
 	template <typename Fn>
-	void connected_components(chunked_voxel_storage* storage, Fn fn) {
-		auto storage_copy = storage->copy();
+	void face_connected_components(chunked_voxel_storage* storage, Fn fn) {
+		std::unique_ptr<chunked_voxel_storage> owned_copy(storage->copy());
+		auto storage_copy = owned_copy.get();
 		while (storage_copy->count() > 0) {
 			auto seed = query_leftmost()(storage_copy);
 			
-			chunked_voxel_storage* output = storage_copy->empty_copy();
+			std::unique_ptr<chunked_voxel_storage> owned_output(storage_copy->empty_copy());
+			auto output = owned_output.get();
 
-			// largest possible type at the moment
-			uint32_t val;
-			
-			visitor<> v;
-			v([output, storage_copy, &val](const tagged_index& pos) {
-				if (pos.which == tagged_index::VOXEL) {
-					// @todo set value in case of non-bit
-					if (output->has_value_type(bit_t{})) {
-						output->Set(pos.pos);
-					} else {
-						storage_copy->Get(pos.pos, &val);
-						output->Set(pos.pos, &val);
-					}
-				} else {
-					(output)->create_constant(pos.pos, 1U);
-				}
-			}, storage_copy, seed);
+            visitor<> v;
+            v([output](const tagged_index& pos) {
+                if (pos.which == tagged_index::VOXEL) output->Set(pos.pos);
+                else output->create_constant(pos.pos, 1U);
+            }, storage_copy, seed);
 
 			fn(output);
 
 			storage_copy->boolean_subtraction_inplace(output);
 
-			// NB: deleted
-			delete output;
 		}
-		// @todo shouldn't storage_copy get deleted?
 	}
+}
+
+namespace {
+    template <typename Fn>
+    void connected_components(chunked_voxel_storage* storage, Fn fn, const component_search& search = {}) {
+        search.validate();
+        // Preserve the chunk-accelerated face traversal for the default bit grid.
+        if (!search.cube_size && !search.manhattan_distance && !search.euclidean_distance &&
+            storage->has_value_type(bit_t{})) {
+            face_connected_components(storage, fn);
+            return;
+        }
+        if (!storage->count()) return;
+        const double radius = search.cube_size ? double(*search.cube_size / 2) :
+            search.euclidean_distance ? *search.euclidean_distance : double(search.manhattan_distance.get_value_or(1));
+        const auto bounds = storage->bounds();
+        bit_t bits;
+        std::unique_ptr<chunked_voxel_storage> visited(storage->empty_copy_as(&bits));
+        std::deque<vec_n<3,size_t>> queue;
+        voxel_value_buffer value;
+        for (const auto seed : *storage) {
+            if (visited->Get(seed)) continue;
+            std::unique_ptr<chunked_voxel_storage> output(storage->empty_copy());
+            visited->Set(seed);
+            queue.push_back(seed);
+            while (!queue.empty()) {
+                const auto p = queue.front(); queue.pop_front();
+                if (storage->has_value_type(bit_t{})) output->Set(p);
+                else { storage->Get(p, value); output->Set(p, value); }
+                vec_n<3,size_t> lo, hi;
+                for (size_t d=0; d<3; ++d) {
+                    const size_t left = p.get(d) - bounds[0].get(d), right = bounds[1].get(d) - p.get(d);
+                    lo.get(d) = p.get(d) - (radius >= double(left) ? left : size_t(radius));
+                    hi.get(d) = p.get(d) + (radius >= double(right) ? right : size_t(radius));
+                }
+                for (size_t x=lo.get(0); x<=hi.get(0); ++x)
+                    for (size_t y=lo.get(1); y<=hi.get(1); ++y)
+                        for (size_t z=lo.get(2); z<=hi.get(2); ++z) {
+                            const auto q = make_vec(x,y,z);
+                            if (visited->Get(q) || !storage->Get(q)) continue;
+                            const double dx = double(x)-double(p.get(0)), dy = double(y)-double(p.get(1)), dz = double(z)-double(p.get(2));
+                            if (search.euclidean_distance) {
+                                if (std::hypot(dx,dy,dz) > radius) continue;
+                            } else if (!search.cube_size && std::abs(dx)+std::abs(dy)+std::abs(dz) > radius) continue;
+                            visited->Set(q);
+                            queue.push_back(q);
+                        }
+            }
+            fn(output.get());
+        }
+    }
+
+    // Caller owns the returned grid. Empty cells remain zero; labels start at 1.
+    chunked_voxel_storage* label_components(chunked_voxel_storage* storage, const component_search& search = {}) {
+        search.validate();
+        voxel_uint32_t format;
+        std::unique_ptr<chunked_voxel_storage> labels(storage->empty_copy_as(&format));
+        uint32_t label = 0;
+        connected_components(storage, [&](chunked_voxel_storage* component) {
+            if (label == std::numeric_limits<uint32_t>::max()) throw std::overflow_error("Too many components");
+            ++label;
+            for (const auto p : *component) labels->Set(p, &label);
+        }, search);
+        return labels.release();
+    }
 }
 
 class traversal_voxel_filler : public post_process {

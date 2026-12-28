@@ -833,18 +833,46 @@ public:
     }
 };
 
+inline component_search component_search_from_scope(const scope_map& scope) {
+    component_search search;
+    if (scope.has("cube_size")) search.cube_size = scope.get_value<int>("cube_size");
+    if (scope.has("manhattan_distance")) search.manhattan_distance = scope.get_value<int>("manhattan_distance");
+    if (scope.has("euclidean_distance")) search.euclidean_distance = scope.get_value<double>("euclidean_distance");
+    search.validate();
+    return search;
+}
+
+inline std::vector<argument_spec> component_search_arguments(std::vector<argument_spec> names) {
+    names.push_back({false, "cube_size", "integer"});
+    names.push_back({false, "manhattan_distance", "integer"});
+    names.push_back({false, "euclidean_distance", "real"});
+    return names;
+}
+
+template <typename Storage = chunked_voxel_storage>
+class op_label_components : public voxel_operation {
+public:
+    const std::vector<argument_spec>& arg_names() const {
+        static const auto names = component_search_arguments({{true, "input", "voxels"}});
+        return names;
+    }
+    symbol_value invoke(const scope_map& scope) const {
+        return label_components(scope.get_value<Storage*>("input"), component_search_from_scope(scope));
+    }
+};
+
 template <typename Storage = chunked_voxel_storage>
 class op_print_components : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
-		static std::vector<argument_spec> nm_ = { { true, "input", "voxels" } };
+		static std::vector<argument_spec> nm_ = component_search_arguments({ { true, "input", "voxels" } });
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
 		Storage* voxels = scope.get_value<Storage*>("input");
 		connected_components(voxels, [](Storage* c) {
 			std::cout << "Component " << c->count() << std::endl;
-		});
+		}, component_search_from_scope(scope));
 		symbol_value v;
 		return v;
 	}
@@ -855,7 +883,7 @@ template <typename Storage = chunked_voxel_storage>
 class op_count_components : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
-		static std::vector<argument_spec> nm_ = { { true, "input", "voxels" } };
+		static std::vector<argument_spec> nm_ = component_search_arguments({ { true, "input", "voxels" } });
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
@@ -863,7 +891,7 @@ public:
 		int cnt = 0;
 		connected_components(voxels, [&cnt](Storage* c) {
 			++cnt;
-		});
+		}, component_search_from_scope(scope));
 		symbol_value v = cnt;
 		return v;
 	}
@@ -901,7 +929,7 @@ template <typename Storage = chunked_voxel_storage>
 class op_describe_components : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
-		static std::vector<argument_spec> nm_ = { { true, "output_path", "string" }, { true, "input", "voxels" } };
+		static std::vector<argument_spec> nm_ = component_search_arguments({ { true, "output_path", "string" }, { true, "input", "voxels" } });
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
@@ -917,7 +945,7 @@ public:
 			auto info = dump_info(c);
 			ofs << json_logger::to_json_string(info);
 			first = false;
-		});
+		}, component_search_from_scope(scope));
 		ofs << "]";
 		symbol_value v;
 		return v;
@@ -1183,7 +1211,7 @@ template <typename Storage = chunked_voxel_storage>
 class op_keep_components : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
-		static std::vector<argument_spec> nm_ = { { true, "input", "voxels" }, { true, "min_size", "integer" } };
+		static std::vector<argument_spec> nm_ = component_search_arguments({ { true, "input", "voxels" }, { true, "min_size", "integer" } });
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
@@ -1195,7 +1223,7 @@ public:
 			if (c->count() >= min_size) {
 				result->boolean_union_inplace(c);
 			}
-		});
+		}, component_search_from_scope(scope));
 
 		return result;
 	}
@@ -2883,7 +2911,7 @@ template <typename Storage = chunked_voxel_storage>
 class op_component_foreach : public voxel_operation {
 public:
 	const std::vector<argument_spec>& arg_names() const {
-		static std::vector<argument_spec> nm_ = { { true, "input", "voxels" }, { true, "function", "string"}, { true, "argument", "string"} };
+		static std::vector<argument_spec> nm_ = component_search_arguments({ { true, "input", "voxels" }, { true, "function", "string"}, { true, "argument", "string"} });
 		return nm_;
 	}
 	symbol_value invoke(const scope_map& scope) const {
@@ -2900,10 +2928,11 @@ public:
 			invoke_function_by_name(scope_copy, function_name);
 		};
 
-		if (voxels->has_value_type(bit_t{})) {
+		const auto search = component_search_from_scope(scope);
+		if (voxels->has_value_type(bit_t{}) || search.cube_size || search.manhattan_distance || search.euclidean_distance) {
 			// Invoke by connected component traversal
 
-			connected_components(voxels, fn);
+			connected_components(voxels, fn, search);
 		} else if (voxels->has_value_type(voxel_uint32_t{})) {
 			// Invoke by uint32 value groups
 

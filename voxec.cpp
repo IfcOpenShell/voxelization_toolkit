@@ -57,6 +57,7 @@ voxel_operation_map::map_t& voxel_operation_map::map() {
 		m.insert(std::make_pair(std::string("collapse_count"), &instantiate<op_collapse_count<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("print_components"), &instantiate<op_print_components<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("count_components"), &instantiate<op_count_components<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("label_components"), &instantiate<op_label_components<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("print_values"), &instantiate<op_print_values<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("describe_components"), &instantiate<op_describe_components<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("describe_group_by"), &instantiate<op_describe_group_by<chunked_voxel_storage>>));
