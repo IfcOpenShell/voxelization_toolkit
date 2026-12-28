@@ -5,6 +5,191 @@
 #include "json_logger.h"
 
 #include <random>
+#include <boost/graph/prim_minimum_spanning_tree.hpp>
+#include <boost/iterator/counting_iterator.hpp>
+#include <boost/iterator/iterator_facade.hpp>
+#include <unordered_map>
+
+namespace voxec_surfaces {
+using position = vec_n<3, size_t>;
+using packed_normal = normal_and_curvature_t::storage_type;
+struct position_equal {
+    bool operator()(const position& a, const position& b) const { return (a == b).all(); }
+};
+
+Eigen::Vector3d normal_vector(const packed_normal& value) {
+    return Eigen::Vector3d(value.nxyz_curv[0], value.nxyz_curv[1], value.nxyz_curv[2]);
+}
+
+// An implicit incidence graph keeps memory O(occupied voxels), without storing
+// the up to 26 edges per voxel. A virtual root, with heavier edges to every
+// vertex, lets a single Boost Prim pass build a minimum spanning forest.
+struct normal_graph;
+class normal_edges : public boost::iterator_facade<normal_edges,
+        std::pair<size_t,size_t>, boost::forward_traversal_tag, std::pair<size_t,size_t>> {
+    friend class boost::iterator_core_access;
+    const normal_graph* graph_ = nullptr;
+    size_t source_ = 0, slot_ = 0, target_ = 0;
+    void seek();
+    void increment() { ++slot_; seek(); }
+    bool equal(const normal_edges& other) const {
+        return graph_ == other.graph_ && source_ == other.source_ && slot_ == other.slot_;
+    }
+    std::pair<size_t,size_t> dereference() const { return {source_,target_}; }
+public:
+    normal_edges() = default;
+    normal_edges(const normal_graph* graph, size_t source, size_t slot)
+        : graph_(graph), source_(source), slot_(slot) { seek(); }
+};
+
+struct normal_graph {
+    using vertex_descriptor = size_t;
+    using edge_descriptor = std::pair<size_t,size_t>;
+    using directed_category = boost::undirected_tag;
+    using edge_parallel_category = boost::disallow_parallel_edge_tag;
+    struct traversal_category : boost::incidence_graph_tag, boost::vertex_list_graph_tag {};
+    using out_edge_iterator = normal_edges;
+    using vertex_iterator = boost::counting_iterator<size_t>;
+    using vertices_size_type = size_t;
+    using edges_size_type = size_t;
+    using degree_size_type = size_t;
+    static size_t null_vertex() { return std::numeric_limits<size_t>::max(); }
+    struct sample { position point; Eigen::Vector3d normal; };
+    std::vector<sample> samples;
+    std::unordered_map<position,size_t,std::hash<position>,position_equal> indices;
+    int connectedness;
+    position extents;
+    size_t end_slot(size_t vertex) const { return vertex == samples.size() ? samples.size() : 28; }
+};
+
+void normal_edges::seek() {
+    const size_t count = graph_->samples.size();
+    if (source_ == count) { target_ = slot_; return; }
+    const auto& point = graph_->samples[source_].point;
+    for (; slot_ < 27; ++slot_) {
+        const int dx = int(slot_%3)-1, dy = int(slot_/3%3)-1, dz = int(slot_/9)-1;
+        const int axes = (dx!=0)+(dy!=0)+(dz!=0);
+        if (!axes || (graph_->connectedness == 6 && axes != 1)) continue;
+        position neighbour;
+        bool valid = true;
+        const int delta[3] = {dx,dy,dz};
+        for (size_t a=0; a<3; ++a) {
+            if ((delta[a]<0 && point.get(a)==0) ||
+                (delta[a]>0 && point.get(a)+1>=graph_->extents.get(a))) { valid=false; break; }
+            neighbour.get(a) = point.get(a)+delta[a];
+        }
+        if (!valid) continue;
+        const auto found = graph_->indices.find(neighbour);
+        if (found != graph_->indices.end()) { target_=found->second; return; }
+    }
+    target_ = count;
+}
+
+auto vertices(const normal_graph& graph) {
+    return std::make_pair(normal_graph::vertex_iterator(0),normal_graph::vertex_iterator(graph.samples.size()+1));
+}
+size_t num_vertices(const normal_graph& graph) { return graph.samples.size()+1; }
+auto out_edges(size_t vertex, const normal_graph& graph) {
+    return std::make_pair(normal_edges(&graph,vertex,0),normal_edges(&graph,vertex,graph.end_slot(vertex)));
+}
+size_t out_degree(size_t vertex, const normal_graph& graph) {
+    const auto edges=out_edges(vertex,graph);
+    return size_t(std::distance(edges.first,edges.second));
+}
+size_t source(normal_graph::edge_descriptor edge, const normal_graph&) { return edge.first; }
+size_t target(normal_graph::edge_descriptor edge, const normal_graph&) { return edge.second; }
+struct normal_weights : boost::put_get_helper<double,normal_weights> {
+    using key_type = normal_graph::edge_descriptor;
+    using value_type = double;
+    using reference = double;
+    using category = boost::readable_property_map_tag;
+    const normal_graph* graph;
+    explicit normal_weights(const normal_graph& g) : graph(&g) {}
+    double operator[](key_type edge) const {
+        if (edge.first == graph->samples.size() || edge.second == graph->samples.size()) return 2.;
+        return 1.-std::clamp(std::abs(graph->samples[edge.first].normal.dot(graph->samples[edge.second].normal)),0.,1.);
+    }
+};
+
+struct orient_visitor : boost::default_dijkstra_visitor {
+    chunked_voxel_storage* output;
+    const std::vector<size_t>& predecessors;
+    voxel_progress::reporter& progress;
+    size_t* completed;
+    orient_visitor(chunked_voxel_storage* out, const std::vector<size_t>& pred,
+        voxel_progress::reporter& report, size_t& count)
+        : output(out), predecessors(pred), progress(report), completed(&count) {}
+    void examine_vertex(size_t vertex, const normal_graph& graph) const {
+        if (vertex == graph.samples.size()) return;
+        const auto& sample = graph.samples[vertex];
+        packed_normal value;
+        output->Get(sample.point,&value);
+        bool flip;
+        if (predecessors[vertex] == graph.samples.size()) {
+            // Each disconnected component has an arbitrary absolute sign.
+            // Choose its root's largest component positive, deterministically.
+            Eigen::Index axis;
+            sample.normal.cwiseAbs().maxCoeff(&axis);
+            flip = sample.normal[axis]<0;
+        } else {
+            packed_normal parent;
+            output->Get(graph.samples[predecessors[vertex]].point,&parent);
+            flip = normal_vector(value).dot(normal_vector(parent))<0;
+        }
+        if (flip) {
+            for (size_t a=0; a<3; ++a) value.nxyz_curv[a] = int16_t(-int(value.nxyz_curv[a]));
+            output->Set(sample.point,&value);
+        }
+        progress.update(++*completed);
+    }
+};
+
+class op_orient_normals : public voxel_operation {
+public:
+    const std::vector<argument_spec>& arg_names() const {
+        static const std::vector<argument_spec> names{{true,"input","voxels"},{false,"connectedness","integer"}};
+        return names;
+    }
+    symbol_value invoke(const scope_map& scope) const {
+        auto* input=scope.get_value<chunked_voxel_storage*>("input");
+        if (!input || !input->has_value_type(normal_and_curvature_t{}))
+            throw std::invalid_argument("orient_normals requires a normal/curvature grid");
+        const int connectedness=scope.get_value_or<int>("connectedness",26);
+        if (connectedness!=6 && connectedness!=26)
+            throw std::invalid_argument("orient_normals connectedness must be 6 or 26");
+        normal_graph graph;
+        graph.connectedness=connectedness;
+        graph.extents=input->extents();
+        graph.samples.reserve(input->count());
+        graph.indices.reserve(input->count());
+        for (const auto& point:*input) {
+            packed_normal value;
+            input->Get(point,&value);
+            auto n=normal_vector(value);
+            // Undefined normals are retained but must not join components.
+            if (n.squaredNorm()==0) continue;
+            if (std::any_of(value.nxyz_curv.begin(),value.nxyz_curv.begin()+3,
+                    [](int16_t v) { return v==std::numeric_limits<int16_t>::min(); }))
+                throw std::invalid_argument("orient_normals cannot negate INT16_MIN normal components");
+            graph.indices.emplace(point,graph.samples.size());
+            graph.samples.push_back({point,n.normalized()});
+        }
+        std::unique_ptr<chunked_voxel_storage> output(input->copy());
+        const size_t count=num_vertices(graph);
+        std::vector<size_t> predecessors(count);
+        std::vector<double> distances(count);
+        boost::typed_identity_property_map<size_t> indices;
+        voxel_progress::reporter progress("spanning_forest",graph.samples.size());
+        size_t completed=0;
+        boost::prim_minimum_spanning_tree(graph,boost::make_iterator_property_map(predecessors.begin(),indices),
+            boost::weight_map(normal_weights(graph)).vertex_index_map(indices)
+            .distance_map(boost::make_iterator_property_map(distances.begin(),indices))
+            .root_vertex(graph.samples.size()).visitor(orient_visitor(output.get(),predecessors,progress,completed)));
+        progress.finish();
+        return output.release();
+    }
+};
+} // namespace voxec_surfaces
 
 voxel_operation_map::map_t& voxel_operation_map::map() {
 	static voxel_operation_map::map_t m;
@@ -89,6 +274,7 @@ voxel_operation_map::map_t& voxel_operation_map::map() {
 		m.insert(std::make_pair(std::string("repeat_slice"), &instantiate<op_repeat_slice<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("component_foreach"), &instantiate<op_component_foreach<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("normal_estimate"), &instantiate<op_normal_estimate<chunked_voxel_storage>>));
+        m.insert(std::make_pair(std::string("orient_normals"), &instantiate<voxec_surfaces::op_orient_normals>));
 		m.insert(std::make_pair(std::string("dimensionality_estimate"), &instantiate<op_dimensionality_estimate<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("segment"), &instantiate<op_segment<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("keep_neighbours"), &instantiate<op_keep_neighbours<chunked_voxel_storage>>));
