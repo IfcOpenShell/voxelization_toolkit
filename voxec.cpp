@@ -194,8 +194,8 @@ public:
 bool neighbour_position(const position& point, const position& extent, int dx, int dy, int dz, position& next) {
     const int delta[3]={dx,dy,dz};
     for (size_t a=0;a<3;++a) {
-        if ((delta[a]<0 && point.get(a)==0) ||
-            (delta[a]>0 && point.get(a)+1>=extent.get(a))) return false;
+        if ((delta[a]<0 && point.get(a)<size_t(-delta[a])) ||
+            (delta[a]>0 && size_t(delta[a])>=extent.get(a)-point.get(a))) return false;
         next.get(a)=point.get(a)+delta[a];
     }
     return true;
@@ -303,6 +303,213 @@ public:
         return output.release();
     }
 };
+
+struct support_offset { int x,y,z,distance2; };
+std::vector<support_offset> support_offsets(int radius) {
+    std::vector<support_offset> result;
+    for(int z=-radius;z<=radius;++z) for(int y=-radius;y<=radius;++y) for(int x=-radius;x<=radius;++x) {
+        const int distance2=x*x+y*y+z*z;
+        if(distance2<=radius*radius) result.push_back({x,y,z,distance2});
+    }
+    std::stable_sort(result.begin(),result.end(),[](const auto& a,const auto& b) { return a.distance2<b.distance2; });
+    return result;
+}
+Eigen::Vector3d displacement(const position& to,const position& from) {
+    return Eigen::Vector3d(double(to.get(0))-double(from.get(0)),double(to.get(1))-double(from.get(1)),
+        double(to.get(2))-double(from.get(2)));
+}
+
+struct surface_support {
+    position point;
+    Eigen::Vector3d normal, tangent=Eigen::Vector3d::Zero();
+    double surface_variation, bending=0;
+    uint8_t state=0; // 0: not fitted, 1: usable, 2: inconsistent/insufficient
+    double residual(const Eigen::Vector3d& delta) const {
+        const double height=normal.dot(delta);
+        if(bending==0) return std::abs(height);
+        const double along=tangent.dot(delta);
+        // Exact distance to a cylinder through the anchor, evaluated without
+        // constructing its potentially very distant centre (radius=1/|k|).
+        const double quadratic=height*height+along*along;
+        const double radial2=std::max(0.,1.+2.*bending*height+bending*bending*quadratic);
+        return std::abs((2.*height+bending*quadratic)/(std::sqrt(radial2)+1.));
+    }
+};
+
+class extrapolation_supports {
+    std::vector<surface_support> supports_;
+    std::unordered_map<position,size_t,std::hash<position>,position_equal> indices_;
+    std::vector<support_offset> search_,fit_;
+    position extent_;
+    double tolerance_,normal_tolerance_,fit_error_,planar_variation_;
+    int minimum_;
+
+    void fit(size_t index) {
+        auto& anchor=supports_[index];
+        if(anchor.state) return;
+        anchor.state=2;
+        if(anchor.surface_variation<=planar_variation_) { anchor.state=1;return; }
+        const Eigen::Vector3d t0=anchor.normal.unitOrthogonal(),t1=anchor.normal.cross(t0);
+        Eigen::Matrix2d moments=Eigen::Matrix2d::Zero(),cross=Eigen::Matrix2d::Zero();
+        struct observation { Eigen::Vector2d point,normal; Eigen::Vector3d delta; };
+        std::vector<observation> observations;
+        for(const auto& offset:fit_) {
+            position p;
+            if(!offset.distance2 || !neighbour_position(anchor.point,extent_,offset.x,offset.y,offset.z,p)) continue;
+            const auto found=indices_.find(p);
+            if(found==indices_.end()) continue;
+            Eigen::Vector3d n=supports_[found->second].normal;
+            if(n.dot(anchor.normal)<0) n=-n;
+            if((n-anchor.normal).norm()>normal_tolerance_) continue;
+            const Eigen::Vector3d delta=displacement(p,anchor.point),dn=n-anchor.normal;
+            const Eigen::Vector2d uv(t0.dot(delta),t1.dot(delta)),change(t0.dot(dn),t1.dot(dn));
+            moments.noalias()+=uv*uv.transpose();
+            cross.noalias()+=change*uv.transpose();
+            observations.push_back({uv,change,delta});
+        }
+        if(observations.size()<size_t(std::max(6,minimum_))) return;
+        Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> spread(moments);
+        if(spread.info()!=Eigen::Success || spread.eigenvalues()[0]<=1e-8) return;
+        const Eigen::Matrix2d derivative=cross*moments.inverse();
+        const Eigen::Matrix2d symmetric=(derivative+derivative.transpose())*.5;
+        Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> principal(symmetric);
+        if(principal.info()!=Eigen::Success) return;
+        const int major=std::abs(principal.eigenvalues()[0])>std::abs(principal.eigenvalues()[1])?0:1;
+        const double k=principal.eigenvalues()[major],minor=principal.eigenvalues()[1-major];
+        // Constant cylindrical curvature has one bending direction. Reject
+        // saddles/corners rather than extending an arbitrary quadratic patch.
+        if(std::abs(minor)>std::max(.002,.35*std::abs(k))) return;
+        const Eigen::Vector2d direction=principal.eigenvectors().col(major);
+        anchor.tangent=t0*direction[0]+t1*direction[1];
+        anchor.bending=std::abs(k)<1e-6?0.:k;
+        double normal_error=0,position_error=0;
+        for(const auto& observation:observations) {
+            const Eigen::Vector2d predicted=anchor.bending*direction*direction.dot(observation.point);
+            normal_error+=(predicted-observation.normal).squaredNorm();
+            const double residual=anchor.residual(observation.delta);
+            position_error+=residual*residual;
+        }
+        if(std::sqrt(normal_error/observations.size())>fit_error_ ||
+                std::sqrt(position_error/observations.size())>tolerance_) return;
+        anchor.state=1;
+    }
+public:
+    extrapolation_supports(chunked_voxel_storage* seed,int radius,int fit_radius,double tolerance,
+            double normal_tolerance,double fit_error,double max_curvature,double planar_variation,int minimum)
+        : search_(support_offsets(radius)),fit_(support_offsets(fit_radius)),extent_(seed->extents()),
+          tolerance_(tolerance),normal_tolerance_(normal_tolerance),fit_error_(fit_error),
+          planar_variation_(planar_variation),minimum_(minimum) {
+        supports_.reserve(seed->count()); indices_.reserve(seed->count());
+        for(const auto& point:*seed) {
+            packed_normal value;
+            seed->Get(point,&value);
+            const Eigen::Vector3d n=normal_vector(value);
+            const double variation=double(value.nxyz_curv[3])/32766.;
+            if(n.squaredNorm()==0 || variation<0 || variation>max_curvature) continue;
+            indices_.emplace(point,supports_.size());
+            supports_.push_back({point,n.normalized(),Eigen::Vector3d::Zero(),variation});
+        }
+    }
+    bool accepts(const position& point) {
+        int votes=0;
+        for(const auto& offset:search_) {
+            position anchor_point;
+            if(!neighbour_position(point,extent_,offset.x,offset.y,offset.z,anchor_point)) continue;
+            const auto found=indices_.find(anchor_point);
+            if(found==indices_.end()) continue;
+            fit(found->second);
+            const auto& anchor=supports_[found->second];
+            if(anchor.state==1 && anchor.residual(displacement(point,anchor.point))<=tolerance_+1e-9 && ++votes>=minimum_)
+                return true;
+        }
+        return false;
+    }
+};
+
+class op_extrapolate : public voxel_operation {
+public:
+    const std::vector<argument_spec>& arg_names() const {
+        static const std::vector<argument_spec> names{{true,"seed","voxels"},{true,"domain","voxels"},
+            {false,"radius","length"},{false,"fit_radius","length"},{false,"tolerance","length"},
+            {false,"max_curvature","real"},{false,"planar_curvature","real"},
+            {false,"normal_tolerance","real"},{false,"fit_error","real"},
+            {false,"min_support","integer"},{false,"connectedness","integer"}};
+        return names;
+    }
+    symbol_value invoke(const scope_map& scope) const {
+        auto* seed=scope.get_value<chunked_voxel_storage*>("seed");
+        auto* domain=scope.get_value<chunked_voxel_storage*>("domain");
+        require_same_grid(seed,domain);
+        if(!seed->has_value_type(normal_and_curvature_t{}))
+            throw std::invalid_argument("extrapolate seed must contain normals and curvature");
+        // Distances are in voxels internally; real-valued length arguments use
+        // physical units, consistently with the other voxec length parameters.
+        auto length_in_voxels=[&](const std::string& name,double fallback) {
+            if(!scope.has(name)) return fallback;
+            if(const auto* integer=get_value_opt_<int>(scope.at(name))) return double(*integer);
+            return scope.get_value<double>(name)/domain->voxel_size();
+        };
+        auto radius_in_voxels=[&](const std::string& name,int fallback) {
+            const double value=length_in_voxels(name,fallback);
+            if(!std::isfinite(value) || value<=0 || value>64)
+                throw std::invalid_argument("extrapolate radii must be 1..64 voxels");
+            return int(std::ceil(value));
+        };
+        const int radius=radius_in_voxels("radius",6);
+        const int fit_radius=radius_in_voxels("fit_radius",std::min(radius,3));
+        const double tolerance=length_in_voxels("tolerance",.55);
+        const double max_curvature=scope.get_value_or<double>("max_curvature",.05);
+        const double planar_curvature=scope.get_value_or<double>("planar_curvature",.0005);
+        const double normal_tolerance=scope.get_value_or<double>("normal_tolerance",.35);
+        const double fit_error=scope.get_value_or<double>("fit_error",.08);
+        const int minimum=scope.get_value_or<int>("min_support",3);
+        const int connectedness=scope.get_value_or<int>("connectedness",26);
+        if(radius<1 || radius>64 || fit_radius<1 || fit_radius>64 || minimum<1 ||
+                (connectedness!=6 && connectedness!=26))
+            throw std::invalid_argument("extrapolate radii must be 1..64 voxels, min_support positive, connectedness 6 or 26");
+        for(double value:{tolerance,max_curvature,planar_curvature,normal_tolerance,fit_error})
+            if(!std::isfinite(value) || value<0)
+                throw std::invalid_argument("extrapolate thresholds must be finite and nonnegative");
+        if(max_curvature>1 || planar_curvature>max_curvature || normal_tolerance>1 || fit_error>1)
+            throw std::invalid_argument("extrapolate curvature/normal thresholds must be <= 1 and planar_curvature <= max_curvature");
+        // PCA surface variation is NOT inverse radius. For nonplanar anchors,
+        // fit the change in nearby, sign-aligned seed normals to obtain the
+        // cylindrical bending rate in inverse voxels.
+        extrapolation_supports supports(seed,radius,fit_radius,tolerance,normal_tolerance,fit_error,
+            max_curvature,planar_curvature,minimum);
+        bit_t bits;
+        std::unique_ptr<chunked_voxel_storage> output(domain->empty_copy()),examined(domain->empty_copy_as(&bits));
+        std::deque<position> queue;
+        auto include=[&](const position& point) {
+            voxel_value_buffer value;
+            domain->Get(point,value); output->Set(point,value);
+            examined->Set(point); queue.push_back(point);
+        };
+        for(const auto& point:*seed) {
+            if(!domain->Get(point)) throw std::invalid_argument("extrapolate seed must be a subset of domain");
+            include(point);
+        }
+        voxel_progress::reporter progress("extrapolation",domain->count());
+        size_t completed=0;
+        while(!queue.empty()) {
+            const auto current=queue.front(); queue.pop_front();
+            progress.update(++completed);
+            for(int dz=-1;dz<=1;++dz) for(int dy=-1;dy<=1;++dy) for(int dx=-1;dx<=1;++dx) {
+                const int axes=(dx!=0)+(dy!=0)+(dz!=0);
+                if(!axes || (connectedness==6 && axes!=1)) continue;
+                position point;
+                if(!neighbour_position(current,domain->extents(),dx,dy,dz,point) ||
+                        examined->Get(point) || !domain->Get(point)) continue;
+                examined->Set(point);
+                // Only immutable original seeds support growth: newly accepted
+                // points cannot drift off a facade by supporting each other.
+                if(supports.accepts(point)) include(point);
+            }
+        }
+        progress.finish();
+        return output.release();
+    }
+};
 } // namespace voxec_surfaces
 
 voxel_operation_map::map_t& voxel_operation_map::map() {
@@ -389,6 +596,7 @@ voxel_operation_map::map_t& voxel_operation_map::map() {
 		m.insert(std::make_pair(std::string("component_foreach"), &instantiate<op_component_foreach<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("normal_estimate"), &instantiate<op_normal_estimate<chunked_voxel_storage>>));
         m.insert(std::make_pair(std::string("orient_normals"), &instantiate<voxec_surfaces::op_orient_normals>));
+        m.insert(std::make_pair(std::string("extrapolate"), &instantiate<voxec_surfaces::op_extrapolate>));
 		m.insert(std::make_pair(std::string("dimensionality_estimate"), &instantiate<op_dimensionality_estimate<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("segment"), &instantiate<op_segment<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("keep_neighbours"), &instantiate<op_keep_neighbours<chunked_voxel_storage>>));
