@@ -9,6 +9,7 @@
 #include <boost/iterator/counting_iterator.hpp>
 #include <boost/iterator/iterator_facade.hpp>
 #include <unordered_map>
+#include <deque>
 
 namespace voxec_surfaces {
 using position = vec_n<3, size_t>;
@@ -189,6 +190,119 @@ public:
         return output.release();
     }
 };
+
+bool neighbour_position(const position& point, const position& extent, int dx, int dy, int dz, position& next) {
+    const int delta[3]={dx,dy,dz};
+    for (size_t a=0;a<3;++a) {
+        if ((delta[a]<0 && point.get(a)==0) ||
+            (delta[a]>0 && point.get(a)+1>=extent.get(a))) return false;
+        next.get(a)=point.get(a)+delta[a];
+    }
+    return true;
+}
+
+void require_same_grid(const chunked_voxel_storage* a, const chunked_voxel_storage* b) {
+    if (!a || !b || a->voxel_size()!=b->voxel_size() ||
+            !(a->origin()==b->origin()).all() || !(a->extents()==b->extents()).all())
+        throw std::invalid_argument("Operation requires grids with equal origins, extents and voxel sizes");
+}
+
+// History belongs to the first-arrival breadth-first spanning tree. Visiting a
+// voxel once bounds memory and prevents loops from artificially forgetting an
+// axis movement. At merging fronts the first arrival determines the history;
+// this is deliberately not an exhaustive search over every possible walk.
+class op_history_traverse : public op_traverse<chunked_voxel_storage> {
+public:
+    const std::vector<argument_spec>& arg_names() const {
+        static const std::vector<argument_spec> names{{true,"input","voxels"},{true,"seed","voxels|string"},
+            {false,"depth","length"},{false,"connectedness","integer"},{false,"type","string"},
+            {false,"mode","string"},{false,"history","integer"},{false,"axis","string"}};
+        return names;
+    }
+    symbol_value invoke(const scope_map& scope) const {
+        const auto mode=scope.get_value_or<std::string>("mode","standard");
+        if (mode=="standard") {
+            if (scope.has("history") || scope.has("axis"))
+                throw std::invalid_argument("history and axis require traverse mode=history");
+            return op_traverse<chunked_voxel_storage>::invoke(scope);
+        }
+        if (mode!="history") throw std::invalid_argument("traverse mode must be standard or history");
+        const int history=scope.get_value_or<int>("history",32);
+        const int connectedness=scope.get_value_or<int>("connectedness",6);
+        const auto axis_name=scope.get_value_or<std::string>("axis","Z");
+        const auto axis=axis_name=="X"?0:axis_name=="Y"?1:axis_name=="Z"?2:-1;
+        if (history<0 || (connectedness!=6 && connectedness!=26) || axis<0)
+            throw std::invalid_argument("history must be nonnegative, connectedness 6 or 26, axis X, Y or Z");
+        if (scope.has("type")) throw std::invalid_argument("history traversal does not support type");
+        const int depth=scope.has("depth")?scope.get_length("depth"):std::numeric_limits<int>::max();
+        if (depth<0) throw std::invalid_argument("history traversal depth must be nonnegative");
+        auto* input=scope.get_value<chunked_voxel_storage*>("input");
+        if (!input) throw std::invalid_argument("history traversal requires a voxel grid");
+        std::unique_ptr<chunked_voxel_storage> output(input->empty_copy());
+        struct entry { position point; int remaining, depth; };
+        std::deque<entry> queue;
+        auto add=[&](const position& point,int remaining,int distance) {
+            if (output->Get(point) || !input->Get(point)) return;
+            voxel_value_buffer value;
+            input->Get(point,value);
+            output->Set(point,value);
+            queue.push_back({point,remaining,distance});
+        };
+        if (const auto* seed=get_value_opt_<chunked_voxel_storage*>(scope.at("seed"))) {
+            require_same_grid(input,*seed);
+            for (const auto& p:**seed) add(p,0,0);
+        } else {
+            const auto name=scope.get_value<std::string>("seed");
+            if (name!="minx" && name!="maxx" && name!="miny" && name!="maxy" && name!="minz" && name!="maxz")
+                throw std::invalid_argument("history seed must be voxels or minx/maxx/miny/maxy/minz/maxz");
+            const size_t seed_axis=name.back()-'x';
+            const bool minimum=name.substr(0,3)=="min";
+            position best;
+            bool found=false;
+            if (input->count()) {
+                const auto bounds=input->bounds();
+                const size_t a=(seed_axis+1)%3,b=(seed_axis+2)%3;
+                const auto center=(bounds[0]+bounds[1])/size_t(2);
+                best=center;
+                best.get(seed_axis)=bounds[minimum?0:1].get(seed_axis);
+                found=input->Get(best);
+                if (!found) {
+                    double nearest=std::numeric_limits<double>::infinity();
+                    auto p=best;
+                    for(size_t u=bounds[0].get(a);u<=bounds[1].get(a);++u)
+                    for(size_t v=bounds[0].get(b);v<=bounds[1].get(b);++v) {
+                        p.get(a)=u; p.get(b)=v;
+                        const double du=double(u)-center.get(a),dv=double(v)-center.get(b);
+                        const double distance=du*du+dv*dv;
+                        if(distance<nearest && input->Get(p)) { best=p;found=true;nearest=distance; }
+                    }
+                }
+            }
+            if (found) add(best,0,0);
+        }
+        voxel_progress::reporter progress("history_traversal",input->count());
+        size_t completed=0;
+        while (!queue.empty()) {
+            const auto current=queue.front(); queue.pop_front();
+            progress.update(++completed);
+            if (current.depth>=depth) continue;
+            for (int dz=-1;dz<=1;++dz) for (int dy=-1;dy<=1;++dy) for (int dx=-1;dx<=1;++dx) {
+                const int axes=(dx!=0)+(dy!=0)+(dz!=0);
+                if (!axes || (connectedness==6 && axes!=1)) continue;
+                const int delta[3]={dx,dy,dz};
+                const int step=delta[axis];
+                if (step && ((step>0 && current.remaining<0) || (step<0 && current.remaining>0))) continue;
+                position next;
+                if (!neighbour_position(current.point,input->extents(),dx,dy,dz,next)) continue;
+                const int remaining=step ? step*history : current.remaining>0 ? current.remaining-1 :
+                    current.remaining<0 ? current.remaining+1 : 0;
+                add(next,remaining,current.depth+1);
+            }
+        }
+        progress.finish();
+        return output.release();
+    }
+};
 } // namespace voxec_surfaces
 
 voxel_operation_map::map_t& voxel_operation_map::map() {
@@ -221,7 +335,7 @@ voxel_operation_map::map_t& voxel_operation_map::map() {
 		m.insert(std::make_pair(std::string("intersect"), &instantiate<op_intersect<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("shift"), &instantiate<op_shift<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("sweep"), &instantiate<op_sweep<chunked_voxel_storage>>));
-		m.insert(std::make_pair(std::string("traverse"), &instantiate<op_traverse<chunked_voxel_storage>>));
+		m.insert(std::make_pair(std::string("traverse"), &instantiate<voxec_surfaces::op_history_traverse>));
 #ifdef WITH_OCCT
         m.insert(std::make_pair(std::string("hierarchical_traversal"), &instantiate<op_hierarchical_traversal<chunked_voxel_storage>>));
 #endif
