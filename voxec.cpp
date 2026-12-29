@@ -209,40 +209,50 @@ void require_same_grid(const chunked_voxel_storage* a, const chunked_voxel_stora
 
 // History belongs to the first-arrival breadth-first spanning tree. Visiting a
 // voxel once bounds memory and prevents loops from artificially forgetting an
-// axis movement. At merging fronts the first arrival determines the history;
-// this is deliberately not an exhaustive search over every possible walk.
+// axis movement. By default, the first history rejection also claims a voxel:
+// later fronts cannot include it. At merges the first decision wins. This is
+// deliberately not an exhaustive search over every possible history state.
 class op_history_traverse : public op_traverse<chunked_voxel_storage> {
 public:
     const std::vector<argument_spec>& arg_names() const {
         static const std::vector<argument_spec> names{{true,"input","voxels"},{true,"seed","voxels|string"},
             {false,"depth","length"},{false,"connectedness","integer"},{false,"type","string"},
-            {false,"mode","string"},{false,"history","integer"},{false,"axis","string"}};
+            {false,"mode","string"},{false,"history","integer"},{false,"axis","string"},
+            {false,"monotonic","string"},{false,"mark_rejected","integer"}};
         return names;
     }
     symbol_value invoke(const scope_map& scope) const {
         const auto mode=scope.get_value_or<std::string>("mode","standard");
         if (mode=="standard") {
-            if (scope.has("history") || scope.has("axis"))
-                throw std::invalid_argument("history and axis require traverse mode=history");
+            if (scope.has("history") || scope.has("axis") || scope.has("monotonic") || scope.has("mark_rejected"))
+                throw std::invalid_argument("history, axis, monotonic and mark_rejected require traverse mode=history");
             return op_traverse<chunked_voxel_storage>::invoke(scope);
         }
         if (mode!="history") throw std::invalid_argument("traverse mode must be standard or history");
         const int history=scope.get_value_or<int>("history",32);
         const int connectedness=scope.get_value_or<int>("connectedness",6);
-        const auto axis_name=scope.get_value_or<std::string>("axis","Z");
-        const auto axis=axis_name=="X"?0:axis_name=="Y"?1:axis_name=="Z"?2:-1;
-        if (history<0 || (connectedness!=6 && connectedness!=26) || axis<0)
-            throw std::invalid_argument("history must be nonnegative, connectedness 6 or 26, axis X, Y or Z");
+        if (scope.has("axis") && scope.has("monotonic"))
+            throw std::invalid_argument("Specify monotonic or its legacy axis argument, not both");
+        const auto axes_name=scope.has("monotonic")?scope.get_value<std::string>("monotonic"):
+            scope.get_value_or<std::string>("axis","Z");
+        const int monotonic=axes_name=="X"?1:axes_name=="Y"?2:axes_name=="Z"?4:axes_name=="all"?7:0;
+        const int mark_rejected=scope.get_value_or<int>("mark_rejected",1);
+        if (history<0 || (connectedness!=6 && connectedness!=26) || !monotonic ||
+                (mark_rejected!=0 && mark_rejected!=1))
+            throw std::invalid_argument("history must be nonnegative, connectedness 6 or 26, monotonic X/Y/Z/all, mark_rejected 0 or 1");
         if (scope.has("type")) throw std::invalid_argument("history traversal does not support type");
         const int depth=scope.has("depth")?scope.get_length("depth"):std::numeric_limits<int>::max();
         if (depth<0) throw std::invalid_argument("history traversal depth must be nonnegative");
         auto* input=scope.get_value<chunked_voxel_storage*>("input");
         if (!input) throw std::invalid_argument("history traversal requires a voxel grid");
         std::unique_ptr<chunked_voxel_storage> output(input->empty_copy());
-        struct entry { position point; int remaining, depth; };
+        bit_t bits;
+        std::unique_ptr<chunked_voxel_storage> visited(input->empty_copy_as(&bits));
+        struct entry { position point; std::array<int,3> remaining; int depth; };
         std::deque<entry> queue;
-        auto add=[&](const position& point,int remaining,int distance) {
-            if (output->Get(point) || !input->Get(point)) return;
+        auto add=[&](const position& point,const std::array<int,3>& remaining,int distance) {
+            if (visited->Get(point) || !input->Get(point)) return;
+            visited->Set(point);
             voxel_value_buffer value;
             input->Get(point,value);
             output->Set(point,value);
@@ -250,7 +260,7 @@ public:
         };
         if (const auto* seed=get_value_opt_<chunked_voxel_storage*>(scope.at("seed"))) {
             require_same_grid(input,*seed);
-            for (const auto& p:**seed) add(p,0,0);
+            for (const auto& p:**seed) add(p,{},0);
         } else {
             const auto name=scope.get_value<std::string>("seed");
             if (name!="minx" && name!="maxx" && name!="miny" && name!="maxy" && name!="minz" && name!="maxz")
@@ -278,7 +288,7 @@ public:
                     }
                 }
             }
-            if (found) add(best,0,0);
+            if (found) add(best,{},0);
         }
         voxel_progress::reporter progress("history_traversal",input->count());
         size_t completed=0;
@@ -290,12 +300,21 @@ public:
                 const int axes=(dx!=0)+(dy!=0)+(dz!=0);
                 if (!axes || (connectedness==6 && axes!=1)) continue;
                 const int delta[3]={dx,dy,dz};
-                const int step=delta[axis];
-                if (step && ((step>0 && current.remaining<0) || (step<0 && current.remaining>0))) continue;
                 position next;
-                if (!neighbour_position(current.point,input->extents(),dx,dy,dz,next)) continue;
-                const int remaining=step ? step*history : current.remaining>0 ? current.remaining-1 :
-                    current.remaining<0 ? current.remaining+1 : 0;
+                if (!neighbour_position(current.point,input->extents(),dx,dy,dz,next) ||
+                        visited->Get(next) || !input->Get(next)) continue;
+                bool rejected=false;
+                auto remaining=current.remaining;
+                for (int a=0;a<3;++a) {
+                    if (!(monotonic&(1<<a))) continue;
+                    const int step=delta[a],previous=current.remaining[a];
+                    if (step && ((step>0 && previous<0) || (step<0 && previous>0))) rejected=true;
+                    remaining[a]=step ? step*history : previous>0 ? previous-1 : previous<0 ? previous+1 : 0;
+                }
+                if (rejected) {
+                    if (mark_rejected) visited->Set(next);
+                    continue;
+                }
                 add(next,remaining,current.depth+1);
             }
         }
