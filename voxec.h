@@ -1841,6 +1841,39 @@ public:
 };
 
 
+class op_estimate_surface_area : public voxel_operation {
+public:
+    const std::vector<argument_spec>& arg_names() const {
+        static const std::vector<argument_spec> names{{true,"input","voxels"}};
+        return names;
+    }
+
+    symbol_value invoke(const scope_map& scope) const {
+        auto* input=scope.get_value<chunked_voxel_storage*>("input");
+        if(!input || !input->has_value_type(normal_and_curvature_t{}))
+            throw std::invalid_argument("estimate_surface_area requires a normal/curvature grid");
+		// Kahan summation algorithm
+        double sum=0., compensation=0.;
+        for(const auto& position:*input) {
+            normal_and_curvature_t::storage_type packed;
+            input->Get(position,&packed);
+            const double x=packed.nxyz_curv[0], y=packed.nxyz_curv[1], z=packed.nxyz_curv[2];
+            const double l1=std::abs(x)+std::abs(y)+std::abs(z);
+            if(l1==0.)
+                throw std::invalid_argument("estimate_surface_area requires a nonzero normal at every occupied voxel");
+            // Normalize before inverting ||n||_1. The packing scale cancels;
+            // curvature and the sign of the normal do not affect the area.
+            const double weight=std::sqrt(x*x+y*y+z*z)/l1;
+            const double adjusted=weight-compensation;
+            const double next=sum+adjusted;
+            compensation=(next-sum)-adjusted;
+            sum=next;
+        }
+        const double h=input->voxel_size();
+        return function_arg_value_type(sum*h*h);
+    }
+};
+
 template <typename Storage = chunked_voxel_storage>
 class op_free: public voxel_operation {
 public:

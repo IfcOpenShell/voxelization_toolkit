@@ -404,6 +404,23 @@ input|Y|voxels
 filename|Y|string
 
 
+### estimate_surface_area()
+
+Estimates the area represented by a thin-walled normal/curvature voxel grid.
+Returns a scalar in squared model units. Each occupied voxel contributes
+`h² * sqrt(nx² + ny² + nz²) / (abs(nx) + abs(ny) + abs(nz))`, using the input grid's
+voxel size `h` to compensate for staircasing. A tilted surface intersects more
+voxels than an axis-aligned surface of equal area. Therefore the contribution
+per voxel amounts to 0.577h² and h² for an axis-aligned estimated normal.
+
+Relative to the precise input surface there is still an error from
+stratification to a finite resolution and blended normals near edges from the
+PCA neighbourhoods.
+
+name|required|type
+---|---|---
+input|Y|voxels (normal/curvature)
+
 ### exterior()
 
 Computes the exterior of `input` by starting traversal from a point outside of the bounding box of `input`.

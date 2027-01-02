@@ -550,6 +550,7 @@ voxel_operation_map::map_t& voxel_operation_map::map() {
 		m.insert(std::make_pair(std::string("offset_xy"), &instantiate<op_offset_xy<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("outmost"), &instantiate<op_outmost<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("count"), &instantiate<op_count<chunked_voxel_storage>>));
+        m.insert(std::make_pair(std::string("estimate_surface_area"), &instantiate<op_estimate_surface_area>));
 		m.insert(std::make_pair(std::string("volume"), &instantiate<op_volume<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("volume2"), &instantiate<op_volume_2<chunked_voxel_storage>>));
 		m.insert(std::make_pair(std::string("exterior"), &instantiate<op_volume_inverted<chunked_voxel_storage>>));
